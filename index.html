@@ -82,6 +82,7 @@ details ul{margin:4px 0;padding-left:18px}
 .cal{border-collapse:collapse;font-size:12px;width:100%}.cal th{text-align:left;font-weight:600;padding:3px 6px 3px 0;width:38%}.cal th small{display:block;font-weight:400;color:var(--mut)}
 .cal td{text-align:center;width:4.5%;height:20px;border:1px solid var(--line)}.cal td.no{background:var(--k3)}.cal td.ok{background:light-dark(#d9efe2,#1f3a2b)}
 .tab{border-collapse:collapse;font-size:13px;width:100%}.tab th,.tab td{text-align:left;padding:3px 6px;border-bottom:1px solid var(--line)}
+.scroll{overflow-x:auto}.ov td{vertical-align:top}.ov small{color:var(--mut)}.ov .sci{font-size:12px;color:var(--mut)}.h3{font-size:15px;margin:12px 0 4px}
 .empty{color:var(--mut);text-align:center;padding:24px 8px}
 .loader{height:3px;background:linear-gradient(90deg,var(--acc) 40%,transparent 40%);background-size:200% 100%;animation:ld 1s linear infinite}
 @keyframes ld{to{background-position:-200% 0}}
@@ -101,6 +102,7 @@ details ul{margin:4px 0;padding-left:18px}
   <section class="card">
     <h2>1. Tiltaksområde</h2>
     <p class="hint" id="areaInfo" style="margin-top:0">Tegn et polygon eller rektangel med verktøyene oppe til venstre i kartet, eller last opp GeoJSON.</p>
+    <div style="margin-top:8px"><label for="prosjekt">Prosjektnavn (brukes i rapporten)</label><input type="text" id="prosjekt" placeholder="F.eks. Boligfelt Haugen, gnr. 12 bnr. 3"></div>
     <div class="row" style="margin-top:8px">
       <div><label for="tiltak">Type tiltak</label>
         <select id="tiltak">
@@ -108,6 +110,7 @@ details ul{margin:4px 0;padding-left:18px}
           <option value="vei">Vei / jernbane</option><option value="hytte">Hyttefelt</option>
           <option value="vind">Vindkraft</option><option value="sol">Solkraft på bakken</option>
           <option value="masse">Masseuttak / deponi</option><option value="kraftlinje">Kraftlinje</option>
+          <option value="vannkraft">Vannkraft / småkraft</option>
         </select></div>
       <div><label for="buffer">Influenssone (m)</label><input type="number" id="buffer" value="200" min="0" max="5000" step="50"></div>
       <div><label for="fraAar">Funn fra år</label><input type="number" id="fraAar" value="1990" min="1800" max="2026"></div>
@@ -373,6 +376,109 @@ const GEN={
   masse:{a:['Etappevis drift med fortløpende istandsetting, og avslutningsplan i driftskonsesjonen.','Støvdemping og sedimentkontroll av avrenningen.','Kontroller at masser inn og ut er fri for fremmedarter.'],r:['Istandsett etter avsluttet drift med stedlige masser og naturlig revegetering, gjerne med variert terreng, dammer og solåpne skrenter.']},
   kraftlinje:{u:['Bruk eksisterende traséer og parallellfør med andre inngrep.'],a:['Skjøtt ryddebeltet skånsomt: la lave busker og trær stå i bekkedrag og raviner.','Legg anleggsveier som midlertidige og bruk helikopter eller lett utstyr i sårbare områder.']}
 };
+/* ---------- Tilnærming etter type utbygging ---------- */
+TYPE_N.vannkraft='vannkraft/småkraft';
+GEN.vannkraft={u:['Unngå vassdrag med store verdier: anadrom fisk, elvemusling, fosserøyksoner og inngrepsfrie områder.'],a:['Minstevannføring som følger den naturlige sesongvariasjonen, med automatisk og kontrollerbar slipping.','Legg rørgata nedgravd og revegeter traseen med stedlige toppmasser.'],r:['Istandsett rørgate, riggområder og anleggsveier med stedlige masser.'],m:['Biologisk kartlegging av vassdraget (fisk, bunndyr, moser og lav i fosserøyksoner) etter NVEs veileder før konsesjonssøknad.']};
+RULES.push(
+  {ty:['vannkraft'],g:['Fisk','Bløtdyr'],f:'u',t:'Ikke bygg ut strekninger med laks, sjøaure eller elvemusling. Hold inntak og dam oppstrøms anadrom strekning.'},
+  {ty:['vannkraft'],g:['Fisk','Bløtdyr','Moser','Lav'],f:'a',t:'Krev minstevannføring som følger naturlig sesongvariasjon (sommer og vinter), slippes automatisk og kan kontrolleres.'},
+  {ty:['vannkraft'],g:['Moser','Lav'],f:'u',t:'Fosserøyksoner med sjeldne moser og lav tåler lite redusert vannføring. Hold de viktigste fossene utenfor, eller sikre høy vannføring i vekstsesongen.'},
+  {ty:['vannkraft'],g:['Fugler'],f:'a',t:'Fossekall og vintererle hekker ved stryk og fosser: behold vannføring på hekkestrekningene og sett opp fossekallkasser under bruer og ved inntaket.'},
+  {ty:['vannkraft'],g:['Fisk'],f:'a',t:'Fiskepassasje forbi dam og inntak, og fiskesperre (rist) foran turbinen.'}
+);
+/* Typisk sårbarhet per artsgruppe for hver type utbygging: 1 lav, 2 middels, 3 høy */
+const SG=['Fugler','Flaggermus','Pattedyr','Amfibier','Krypdyr','Fisk','Insekter','Karplanter','Lav','Sopp','Moser','Bløtdyr'];
+const SENS0={
+  bolig:     [2,2,2,3,2,2,2,3,3,3,2,2], naering:[2,2,2,3,2,2,2,3,3,3,2,2],
+  vei:       [2,2,3,3,3,3,2,2,2,2,2,3], hytte:  [3,1,3,2,2,2,2,2,2,2,2,2],
+  vind:      [3,3,2,2,1,2,1,2,2,1,2,2], sol:    [2,1,2,2,2,1,2,3,2,2,2,1],
+  masse:     [2,1,2,2,2,3,2,3,3,3,3,3], kraftlinje:[3,1,2,1,1,1,1,1,2,1,1,1],
+  vannkraft: [2,1,2,2,1,3,2,2,3,1,3,3]};
+const sens=(g,type)=>{const i=SG.indexOf(bg(g));return i<0?2:(SENS0[type]||SENS0.bolig)[i];};
+const SNAVN=['','Lav','Middels','Høy'], SCOL=['','var(--k1)','var(--k2)','var(--k3)'];
+/* Sårbarhet for én art: gruppens typiske sårbarhet justert for hvor funnene ligger */
+function sarb(s,type){
+  let v=sens(s.gruppe,type);const why=[SNAVN[v]+' for '+bg(s.gruppe).toLowerCase()+' ved '+(TYPE_N[type]||type)];
+  const kollisjon=(type==='vind'||type==='kraftlinje')&&(s.gruppe==='Fugler'||s.gruppe==='Flaggermus');
+  if(s.inne&&!MOBILE.has(s.gruppe)){v++;why.push('stedbundet art med funn innenfor');}
+  else if(s.hekkInne){v++;why.push('hekkeindikasjon innenfor');}
+  else if(s.gruppe==='Fugler'&&!s.hekk&&!kollisjon){v--;why.push('ingen hekkeindikasjon');}
+  else if(!s.inne&&s.minD>200&&!kollisjon){v--;why.push('funn over 200 m unna');}
+  v=Math.max(1,Math.min(3,v));return{v,n:SNAVN[v],why:why.join(', ')};
+}
+const sbadge=x=>'<span class="badge" style="background:'+SCOL[x.v]+'" title="'+esc(x.why)+'">'+x.n+'</span>';
+/* Arter sortert etter viktighet: konsekvens etter tiltak, verdi, sårbarhet, nærhet */
+function rangert(){
+  return DATA.arter.map(s=>({s,k:kons(s.verdi,resid(s)),k0:kons(s.verdi,ovr(s.id).pav??s.pav0),sa:sarb(s,DATA.type)}))
+    .sort((x,y)=>x.k-y.k||y.s.verdi-x.s.verdi||y.sa.v-x.sa.v||y.s.inne-x.s.inne||x.s.minD-y.s.minD);
+}
+const APP={
+  bolig:{t:'Boligfelt og bebyggelse',kort:'Boligbygging tar arealet varig og gjør det til hager, veier og tette flater. Det meste av naturen innenfor planområdet går tapt, mens kantsoner, bekker og grøntdrag kan beholdes hvis de sikres tidlig i planen.',
+    pav:['Varig arealtap og oppsplitting av leveområder','Tap av store trær, kantskog og blomsterrik mark','Mer lys, støy, ferdsel og katter i nærområdet','Endret hydrologi: tette flater, overvann og lukking av bekker','Spredning av fremmedarter med masser og hageplanter'],
+    fokus:'Det viktigste grepet er å legge grøntstrukturen først: hvilke trær, bekker, kantsoner og korridorer skal stå, og så tilpasse tomter og veier rundt dem.',
+    lov:['Reguleringsplan etter plan- og bygningsloven. Store felt eller felt i konflikt med viktig natur kan utløse krav om konsekvensutredning (KU-forskriften).','Naturmangfoldloven §§ 8–12 skal vurderes og omtales i saken.','Hensynssone H560 og bestemmelsesområder brukes for å sikre natur innenfor planen.']},
+  naering:{t:'Næring og industri',kort:'Næringsarealer har ofte store bygg, mye asfalt og lite grønt. Arealbeslaget er stort, og det kan komme utslipp, støy og lys som når langt utenfor tomta.',
+    pav:['Varig arealtap og store tette flater','Utslipp til luft og vann og forurenset overvann','Støy og lys, også om natta','Stort behov for masseflytting og planering'],
+    fokus:'Velg allerede påvirket mark, plasser bygg og parkering kompakt, og bruk krav i planen til grønne tak, overvannshåndtering og rensing.',
+    lov:['Reguleringsplan og ofte konsekvensutredning for større næringsområder (KU-forskriften).','Utslippstillatelse etter forurensningsloven kan være nødvendig.','Naturmangfoldloven §§ 8–12 skal vurderes.']},
+  vei:{t:'Vei og jernbane',kort:'Samferdselsanlegg er lange og smale. Arealtapet per meter er lite, men barriereeffekten er stor: dyr blir påkjørt eller slutter å krysse, og bekker legges i rør.',
+    pav:['Barriere for vilt, amfibier og smådyr, og påkjørsler','Kulverter som stenger fiskevandring','Avrenning med salt, partikler og tungmetaller','Bredt anleggsbelte, skjæringer og fyllinger','Spredning av fremmedarter langs veikanter'],
+    fokus:'Linjevalget er det viktigste tiltaket. Deretter kommer kryssingspunkter for vilt og fisk, smalt anleggsbelte og rensing av vegvann.',
+    lov:['Reguleringsplan, ofte med konsekvensutredning etter KU-forskriften og Statens vegvesens håndbok V712 (bygger på samme metode som M-1941).','Tiltak i vassdrag kan kreve tillatelse etter vannressursloven og forskrift om fysiske tiltak i vassdrag (statsforvalteren).']},
+  hytte:{t:'Hyttefelt',kort:'Hyttefelt ligger ofte i fjell, skog og ved vann, der det er lite fra før. Hver tomt er liten, men felt med veier, strøm, løyper og økt ferdsel påvirker et mye større område enn selve tomtene.',
+    pav:['Forstyrrelse fra ferdsel, løyper og hunder langt utenfor feltet','Oppsplitting av inngrepsfrie områder og leveområder for vilt','Tap av myr og snaufjell','Veier, vann og avløp gir inngrep i terrenget'],
+    fokus:'Legg hyttene tett og nær eksisterende vei, hold myr og viktige vilttrekk utenfor, og planlegg stier og parkering så ferdselen styres bort fra sårbare områder.',
+    lov:['Reguleringsplan, og ofte konsekvensutredning for større felt (KU-forskriften).','Villreinområder og nasjonale villreinområder krever særskilt hensyn.','Naturmangfoldloven §§ 8–12 skal vurderes.']},
+  vind:{t:'Vindkraft',kort:'Vindkraftverk dekker store områder med turbiner, internveier og oppstillingsplasser. Turbinene kan drepe fugl og flaggermus, og veiene splitter opp natur som ofte var urørt.',
+    pav:['Kollisjoner med rotorblader for fugl og flaggermus','Forstyrrelse og fortrengning av rovfugl, hønsefugl og rein','Store inngrep fra internveier og planering, ofte på myr','Tap av inngrepsfri natur'],
+    fokus:'Unngå hekkeområder, trekkleder og myr ved plassering av turbiner og veier. Bruk stansregimer og oppfølging etter idriftsettelse.',
+    lov:['Konsesjon etter energiloven (NVE). Kommunen må ha avklart arealbruken i plan etter plan- og bygningsloven før konsesjon gis.','Vindkraftverk over 10 MW skal alltid konsekvensutredes.','Fugl og flaggermus kartlegges i felt, uavhengig av hva databasene viser.']},
+  sol:{t:'Solkraft på bakken',kort:'Bakkemonterte solkraftverk dekker store flater med paneler. Bakken under kan fortsatt være levende hvis den ikke planeres, men gjerder og endret lys og vann påvirker plantelivet og viltet.',
+    pav:['Skygge og endret vannfordeling under panelene','Planering, fundamenter og kabelgrøfter','Gjerder som stenger vilttrekk','Tap av myr, slåttemark eller skog hvis lokaliseringen er dårlig'],
+    fokus:'Velg allerede påvirket areal, ikke planer terrenget, og skjøtt vegetasjonen under panelene som eng.',
+    lov:['Større anlegg krever konsesjon etter energiloven og/eller plan etter plan- og bygningsloven. Sjekk gjeldende terskler med NVE og kommunen.','Naturmangfoldloven §§ 8–12 skal vurderes.']},
+  masse:{t:'Masseuttak og deponi',kort:'Masseuttak fjerner hele jordsmonnet og ofte berggrunnen over lang tid. Samtidig kan godt avsluttede uttak bli verdifulle leveområder med dammer og solåpne skrenter.',
+    pav:['Fullstendig tap av natur og jordsmonn i uttaksområdet','Støv, støy og avrenning med partikler til bekker','Endret grunnvann','Spredning av fremmedarter med masser inn og ut'],
+    fokus:'Drift i etapper med fortløpende istandsetting, og en avslutningsplan som skaper ny natur.',
+    lov:['Reguleringsplan og driftskonsesjon etter minerallova (Direktoratet for mineralforvaltning) for uttak over 10 000 m³.','Deponi kan kreve tillatelse etter forurensningsloven.']},
+  kraftlinje:{t:'Kraftlinje',kort:'Kraftlinjer gir et langt ryddebelte gjennom terrenget. Den største risikoen for arter er at fugl kolliderer med linene eller får strømgjennomgang i mastene.',
+    pav:['Kollisjoner med liner for store fugler (svaner, hønsefugl, rovfugl)','Strømgjennomgang i master for hubro og ørn','Ryddebelte som endrer skogen og åpner for ferdsel','Anleggsveier i urørt terreng'],
+    fokus:'Velg trasé utenom våtmark og hekkeplasser, merk linene der risikoen er høy, og bruk fuglevennlige master.',
+    lov:['Anleggskonsesjon etter energiloven (NVE). Store linjer (220 kV og mer over 15 km) skal alltid konsekvensutredes.','Naturmangfoldloven §§ 8–12 skal vurderes.']},
+  vannkraft:{t:'Vannkraft og småkraft',kort:'Vannkraft tar vann ut av elva over en strekning. Arealinngrepet er ofte lite, men redusert vannføring kan endre hele livet i elva, fossene og kantsonene.',
+    pav:['Redusert vannføring på utbygd strekning','Tap av fosserøyksoner med sjeldne moser og lav','Stengt vandring for fisk ved dam og inntak','Rørgate, kraftstasjon og anleggsveier i terrenget'],
+    fokus:'Det viktigste er valg av vassdrag og minstevannføring. Fosser og strekninger med fisk eller elvemusling bør holdes utenfor.',
+    lov:['Konsesjon etter vannressursloven og vassdragsreguleringsloven (NVE). Store anlegg (over 40 GWh i året) skal alltid konsekvensutredes.','Vernede vassdrag (Verneplan for vassdrag) har strenge begrensninger.','Biologisk mangfold kartlegges etter NVEs veileder for småkraftverk.']}
+};
+function tilnaerming(){
+  const type=DATA.type, A=APP[type], G=GEN[type]||{};
+  const funnet=new Set(DATA.arter.filter(s=>s.inne||s.minD<=200).map(s=>bg(s.gruppe)));
+  const grp=SG.map((g,i)=>({g,v:SENS0[type][i],f:funnet.has(g)})).filter(x=>x.v===3||x.f).sort((a,b)=>b.f-a.f||b.v-a.v);
+  const viktigst=rangert().filter(x=>x.k<=-2).slice(0,5).map(x=>x.s.navn);
+  const ul=l=>'<ul class="plan">'+l.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>';
+  const trinn=['u','a','r','k','m'].filter(f=>(G[f]||[]).length).map(f=>'<b>'+FASE[f]+'</b>'+ul(G[f])).join('');
+  return'<h3 class="h3">'+esc(A.t)+'</h3><p>'+esc(A.kort)+'</p>'
+   +'<h4>Typiske påvirkninger</h4>'+ul(A.pav)
+   +'<h4>Artsgrupper å være særlig oppmerksom på</h4><table class="tab"><tr><th>Artsgruppe</th><th>Typisk sårbarhet</th><th>Funnet nær området</th></tr>'+grp.map(x=>'<tr><td>'+esc(x.g)+'</td><td>'+sbadge({v:x.v,n:SNAVN[x.v],why:''})+'</td><td>'+(x.f?'<b>Ja</b>':'Nei')+'</td></tr>').join('')+'</table>'
+   +'<h4>Anbefalt tilnærming</h4><p>'+esc(A.fokus)+(viktigst.length?' I dette området bør du starte med: <b>'+esc(kortN(viktigst))+'</b>.':'')+'</p>'+trinn
+   +'<h4>Regelverk og saksgang</h4>'+ul(A.lov)
+   +'<p class="hint">Generelle råd for typen utbygging. Tiltak tilpasset funnene i området står i fanen Tiltaksplan.</p>';
+}
+/* Artsoversikt: tabell sortert etter viktighet */
+function artsTabell(rapport){
+  const r=rangert();
+  if(!r.length)return'<p class="empty">Ingen rødlistede arter registrert i området og influenssonen siden '+DATA.fra+'.</p>';
+  const per={};DATA.arter.forEach(s=>per[s.gruppe]=(per[s.gruppe]||0)+1);
+  const kat=['CR','EN','VU','NT','DD'].map(k=>[k,DATA.arter.filter(s=>s.status===k).length]).filter(x=>x[1]);
+  return'<p class="hint" style="margin:8px 0">'+kat.map(([k,n])=>badge(k)+' '+n).join(' &nbsp;')+' &nbsp;·&nbsp; '+Object.entries(per).sort((a,b)=>b[1]-a[1]).map(([g,n])=>esc(g)+' '+n).join(', ')+'</p>'
+   +'<div class="scroll"><table class="tab ov"><tr><th>#</th><th>Art</th><th>Kat.</th>'+(rapport?'<th>Gruppe</th><th>Funn (innenfor)</th><th>Nærmeste</th><th>Sist sett</th>':'<th>Funn</th>')+'<th>Sårbarhet</th><th>Konsekvens</th></tr>'
+   +r.map((x,i)=>{const s=x.s,hk=s.gruppe==='Fugler'?(s.hekk?'hekkeindikasjon':'ingen hekkeindikasjon'):'';
+     return'<tr><td>'+(i+1)+'</td><td><b>'+esc(s.navn)+'</b><br><i class="sci">'+esc(s.sci)+'</i>'+(rapport?'':'<br><small>'+esc(s.gruppe)+(hk?', '+hk:'')+'</small>')+'</td><td>'+badge(s.status)+'</td>'
+      +(rapport?'<td>'+esc(s.gruppe)+(hk?'<br><small>'+hk+'</small>':'')+'</td><td>'+s.n+' ('+s.inne+')</td><td>'+(s.inne?'innenfor':fmt(s.minD)+' m')+'</td><td>'+(s.sist||'–')+'</td>'
+       :'<td>'+s.n+(s.inne?'<br><small>'+s.inne+' innenfor</small>':'<br><small>'+fmt(s.minD)+' m unna</small>')+'<br><small>sist '+(s.sist||'?')+'</small></td>')
+      +'<td>'+sbadge(x.sa)+(rapport?'<br><small>'+esc(x.sa.why)+'</small>':'')+'</td><td>'+kbadge(x.k0)+(x.k!==x.k0?' → '+kbadge(x.k):'')+'</td></tr>'}).join('')
+   +'</table></div>'+(rapport?'':'<p class="hint">Sortert etter viktighet: konsekvens etter valgte tiltak, så verdi (rødlistekategori), sårbarhet for '+esc(TYPE_N[DATA.type])+' og avstand. Hold musepekeren over sårbarheten for å se begrunnelsen. Påvirkning og tiltak justerer du i fanen «Vurdering per art».</p>');
+}
 /* Samlet tiltaksplan for området */
 function lagPlan(){
   const P={u:new Map(),a:new Map(),r:new Map(),k:new Map(),m:new Map()}, type=DATA.type;
@@ -446,7 +552,7 @@ L.control.layers({'Topografisk':topo,'Gråtone':graa,'Flyfoto':foto},{'Funn':obs
 map.addControl(new L.Control.Draw({edit:{featureGroup:drawn},draw:{polyline:false,circle:false,circlemarker:false,marker:false,polygon:{allowIntersection:false,shapeOptions:{color:'#17603d',weight:3}},rectangle:{shapeOptions:{color:'#17603d',weight:3}}}}));
 L.drawLocal.draw.toolbar.buttons.polygon='Tegn tiltaksområde';L.drawLocal.draw.toolbar.buttons.rectangle='Tegn rektangel';
 
-let AREA=null, STUDY=null, DATA=null, OVR={}, TAB='arter', FILT={g:'',s:'',z:''};
+let AREA=null, STUDY=null, DATA=null, OVR={}, TAB='oversikt', FILT={g:'',s:'',z:''};
 const store={get(k){try{return JSON.parse(localStorage.getItem(k))}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
 function setArea(geo,fit){
@@ -683,16 +789,99 @@ function tabMetode(){
    +'<h3 style="font-size:15px">Slik regnes det ut</h3><ul class="hint"><li><b>Verdi</b> fra Norsk rødliste 2021: CR og EN = svært stor, VU = stor, NT og DD = middels. Naturtyper: lokalitetskvalitet etter Miljødirektoratets instruks.</li><li><b>Fugl</b>: funn uten hekkeindikasjon (atferd eller merknad om reir, egg, unger, territorium) regnes som næringssøk eller overflyging og gir lavere påvirkning.</li><li><b>Påvirkning</b> (forslag): funn innenfor = ødelagt (stedbundne arter) eller sterkt forringet (mobile arter); inntil 50 m = forringet; ellers i influenssonen = noe forringet. Vindkraft og kraftlinjer gir ett trinn ekstra for fugl og flaggermus. Funn med usikker posisjon som kan ligge innenfor regnes minst som forringet.</li><li><b>Tiltak</b> (fanen Tiltaksplan og under hver art): bygges fra artsgruppe, rødlistekategori, om funnene ligger innenfor eller nær området, hekkeindikasjon, alder og nøyaktighet på funnene, naturtype, verneområder og valgt type utbygging. Hensynssoner: fugl med hekkeindikasjon 50 m (rovfugl og ugler 300 m), flaggermus 50 m, pattedyr 100 m, amfibier 150 m, krypdyr 30 m, fisk 20 m, insekter 20 m, karplanter 10 m, lav 50 m, sopp og moser 30 m, pluss funnets usikkerhet (inntil 50 m). Veiledende verdier.</li><li><b>Konsekvens</b> = verdi × påvirkning i en forenklet versjon av konsekvensvifta i M-1941. Unngå setter påvirkningen til høyst «noe forringet», avbøte og restaurere senker den ett trinn hver.</li><li><b>Samlet</b>: verneområde eller 4 minus etter tiltak gir «ikke bærekraftig»; 3 minus gir «tvilsom».</li></ul>'
    +'<h3 style="font-size:15px">Forbehold</h3><p class="hint">Dette er en automatisk screening og et førsteutkast, ikke en konsekvensutredning. Manglende funn betyr ikke at arter mangler. Følsomme arter (f.eks. rovfugl) er ofte skjult eller grovt oppgitt i Artskart. Vurderingen erstatter ikke faglig skjønn, feltarbeid eller kravene i naturmangfoldloven §§ 8–12 og KU-forskriften. Kilder: Artskart (Artsdatabanken), Norsk rødliste for arter 2021, Fremmedartslista 2023, Naturbase (Miljødirektoratet), GBIF.</p>';
 }
+/* ---------- Rapport ---------- */
+function ringsOf(f){const g=f.geometry||f;if(!g)return[];if(g.type==='Polygon')return g.coordinates;if(g.type==='MultiPolygon')return g.coordinates.flat();if(g.type==='FeatureCollection')return g.features.flatMap(ringsOf);return[];}
+function kartSvg(){
+  const bb=turf.bbox(STUDY||AREA), lat0=(bb[1]+bb[3])/2, kx=Math.cos(lat0*Math.PI/180);
+  const W=640, pad=12, sx=(bb[2]-bb[0])*kx||1e-6, sy=(bb[3]-bb[1])||1e-6, sc=(W-2*pad)/Math.max(sx,sy*1.0), H=Math.round(sy*sc+2*pad);
+  const P=([x,y])=>((x-bb[0])*kx*sc+pad).toFixed(1)+','+((bb[3]-y)*sc+pad).toFixed(1);
+  const path=(f,st)=>'<path d="'+ringsOf(f).map(r=>'M'+r.map(P).join('L')+'Z').join('')+'" '+st+' fill-rule="evenodd"/>';
+  const ncol={4:'#8b0016',3:'#d63a1e',2:'#f08c00',1:'#9aa5a0'}, cs=getComputedStyle(document.documentElement);
+  const col=s=>cs.getPropertyValue('--'+(RL[s]?.v===0?'se':s.toLowerCase())).trim()||'#888';
+  let o='<svg viewBox="0 0 '+W+' '+H+'" xmlns="http://www.w3.org/2000/svg" style="width:100%;max-width:'+W+'px;border:1px solid #dfe6e2;border-radius:6px;background:#fbfcfb">';
+  DATA.vern.forEach(v=>o+=path(v.geo,'fill="#1d4ed8" fill-opacity=".08" stroke="#1d4ed8" stroke-dasharray="2 3"'));
+  DATA.natur.forEach(n=>o+=path(n.geo,'fill="'+(ncol[n.verdi]||'#888')+'" fill-opacity=".25" stroke="'+(ncol[n.verdi]||'#888')+'" stroke-width=".8"'));
+  if(STUDY&&STUDY!==AREA)o+=path(STUDY,'fill="none" stroke="#17603d" stroke-width="1.2" stroke-dasharray="6 4"');
+  o+=path(AREA,'fill="#17603d" fill-opacity=".08" stroke="#17603d" stroke-width="2.5"');
+  DATA.arter.filter(s=>s.soneGeo&&s.soneDaa>0).forEach(s=>o+=path(s.soneGeo,'fill="#7c3aed" fill-opacity=".1" stroke="#7c3aed" stroke-dasharray="3 2"'));
+  [...DATA.fremmed,...DATA.arter].forEach(s=>s.pts.forEach(p=>o+='<circle cx="'+P([p.lng,p.lat]).split(',')[0]+'" cy="'+P([p.lng,p.lat]).split(',')[1]+'" r="'+(s.alien?3:4.5)+'" fill="'+col(s.status)+'" stroke="#fff" stroke-width="1"/>'));
+  /* målestokk */
+  const m=Math.max(sx,sy)*111320/(W-2*pad)*120, nice=[50,100,200,250,500,1000,2000,5000,10000].find(v=>v>=m*0.6)||m, px=nice/(Math.max(sx,sy)*111320)*(W-2*pad);
+  o+='<g font-size="11" font-family="sans-serif"><rect x="'+(W-pad-px-6)+'" y="'+(H-pad-22)+'" width="'+(px+12)+'" height="20" fill="#fff" fill-opacity=".8"/><line x1="'+(W-pad-px)+'" x2="'+(W-pad)+'" y1="'+(H-pad-6)+'" y2="'+(H-pad-6)+'" stroke="#13201b" stroke-width="2"/><text x="'+(W-pad-px/2)+'" y="'+(H-pad-10)+'" text-anchor="middle">'+(nice>=1000?nice/1000+' km':nice+' m')+'</text><text x="'+(pad+4)+'" y="'+(pad+12)+'">N ↑</text></g>';
+  return o+'</svg><div class="legend" style="margin-top:4px"><span><span class="dot" style="background:#17603d"></span>Tiltaksområde (heltrukket) og influenssone (stiplet)</span>'+(DATA.soner.daa?'<span><span class="dot" style="background:#7c3aed"></span>Foreslåtte hensynssoner</span>':'')+(DATA.natur.length?'<span><span class="dot" style="background:#d63a1e"></span>Naturtyper (farge etter kvalitet)</span>':'')+(DATA.vern.length?'<span><span class="dot" style="background:#1d4ed8"></span>Verneområder</span>':'')+['CR','EN','VU','NT','DD'].filter(k=>DATA.arter.some(s=>s.status===k)).map(k=>'<span><span class="dot" style="background:'+RL[k].c+'"></span>'+k+'</span>').join('')+(DATA.fremmed.length?'<span><span class="dot" style="background:var(--se)"></span>Fremmedarter</span>':'')+'</div>';
+}
+function naturTabell(){
+  if(!DATA.natur.length&&!DATA.vern.length)return'<p>Ingen naturtyper (NiN) eller verneområder er registrert i området og influenssonen. Mange områder er ikke kartlagt.</p>';
+  return(DATA.vern.length?'<table class="tab"><tr><th>Verneområde</th><th>Verneform</th><th>Overlapp</th></tr>'+DATA.vern.map(v=>'<tr><td>'+esc(v.navn)+'</td><td>'+esc(v.vf)+'</td><td>'+(v.ov>0?'<b>'+fmt1(v.ov/1000)+' daa innenfor</b>':'i influenssonen')+'</td></tr>').join('')+'</table>':'')
+   +(DATA.natur.length?'<table class="tab" style="margin-top:8px"><tr><th>Naturtype</th><th>Kvalitet</th><th>Innenfor tiltaksområdet</th><th>Konsekvens</th></tr>'+DATA.natur.map(n=>'<tr><td>'+esc(n.Naturtype)+(n['Områdenavn']?'<br><small>'+esc(n['Områdenavn'])+'</small>':'')+(n.UK_Truet?'<br><small>truet naturtype</small>':'')+'</td><td>'+esc(n.kv)+'</td><td>'+(n.ov?fmt1(n.ov/1000)+' daa ('+Math.round(n.frac*100)+' %)':'bare i influenssonen')+'</td><td>'+kbadge(n.k)+'</td></tr>').join('')+'</table>':'');
+}
+function hovedpunkter(){
+  const p=[], r=rangert(), tung=r.filter(x=>x.k<=-3);
+  const vi=DATA.vern.filter(v=>v.ov>0);
+  if(vi.length)p.push('Tiltaksområdet overlapper verneområde ('+vi.map(v=>v.navn).join(', ')+'). Det er normalt ikke tillatt å bygge der.');
+  if(tung.length)p.push(tung.length+' art(er) får alvorlig eller svært alvorlig miljøskade etter valgte tiltak: '+kortN(tung.map(x=>x.s.navn))+'.');
+  const inne=DATA.arter.filter(s=>s.inne);
+  if(inne.length)p.push(inne.length+' rødlisteart(er) har funn innenfor tiltaksområdet.');
+  if(DATA.soner.daa>0)p.push('Foreslåtte hensynssoner tar ca. '+fmt1(DATA.soner.daa)+' daa ('+fmt1(DATA.soner.daa/DATA.daa*100)+' %) av tiltaksområdet.');
+  const nt=DATA.natur.filter(n=>n.ov>0&&n.verdi>=3);
+  if(nt.length)p.push(nt.length+' naturtype(r) med høy eller svært høy kvalitet ligger helt eller delvis innenfor.');
+  const fr=DATA.fremmed.filter(s=>s.inne);
+  if(fr.length)p.push(fr.length+' fremmedart(er) med høy risiko finnes innenfor og må håndteres før anleggsstart: '+kortN(fr.map(s=>s.navn))+'.');
+  if((DATA.gb?.occ??0)<50)p.push('Kunnskapsgrunnlaget er svakt (få registrerte funn). Feltkartlegging anbefales før vedtak.');
+  if(!p.length)p.push('Ingen tydelige konflikter i databasene. Det betyr ikke at området er uten verdier.');
+  return p;
+}
+const RCSS=':root{--cr:#c4001a;--en:#e8590c;--vu:#f2a900;--nt:#c9b400;--dd:#8a8f93;--se:#7b2cbf;--k4:#8b0016;--k3:#d63a1e;--k2:#f08c00;--k1:#e9c400;--k0:#9aa5a0;--line:#dfe6e2;--mut:#5b6b64;--acc:#17603d}'
+ +'body{font:14px/1.5 "Hanken Grotesk",system-ui,sans-serif;color:#13201b;max-width:820px;margin:0 auto;padding:28px 24px 60px;background:#fff}'
+ +'h1{font-size:26px;margin:0 0 4px;letter-spacing:-.01em}h2{font-size:19px;margin:30px 0 8px;padding-top:12px;border-top:2px solid #17603d}h3,.h3{font-size:16px;margin:14px 0 6px}h4{font-size:14px;margin:14px 0 4px}'
+ +'.sub{color:var(--mut)}.meta-t td{padding:2px 14px 2px 0}.badge{display:inline-block;padding:1px 6px;border-radius:5px;font-size:11px;font-weight:700;color:#fff;white-space:nowrap;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+ +'.tab{border-collapse:collapse;font-size:12.5px;width:100%}.tab th,.tab td{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line);vertical-align:top}.tab th{background:#f4f7f5}.tab small{color:var(--mut)}.sci{color:var(--mut)}'
+ +'.verdict{border-left:6px solid;padding:10px 14px;background:#f4f7f5;border-radius:6px}.verdict b{font-size:18px;display:block}'
+ +'.plan{padding-left:18px;margin:4px 0 8px}.plan>li{margin:4px 0}.gj{font-size:11.5px;color:var(--mut)}.hint{color:var(--mut);font-size:12.5px}.warn{background:#fff4e0;border:1px solid #f0c97a;border-radius:6px;padding:8px}'
+ +'.cal{border-collapse:collapse;font-size:11px;width:100%}.cal th{text-align:left;font-weight:600;padding:2px 6px 2px 0;width:38%}.cal th small{display:block;font-weight:400;color:var(--mut)}.cal td{text-align:center;width:4.5%;height:16px;border:1px solid var(--line)}.cal td.no{background:var(--k3)}.cal td.ok{background:#d9efe2}'
+ +'.hier{list-style:none;padding:0}.hier li{padding:4px 0}.hier b{display:block}.legend{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:11.5px;color:var(--mut)}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:4px;-webkit-print-color-adjust:exact;print-color-adjust:exact}'
+ +'.bar{display:flex;height:12px;border-radius:6px;overflow:hidden;background:var(--line);margin:8px 0}.bar i{display:block;-webkit-print-color-adjust:exact;print-color-adjust:exact}.empty{color:var(--mut)}'
+ +'.tools{position:sticky;top:0;background:#fff;padding:8px 0;margin-bottom:12px;border-bottom:1px solid var(--line);display:flex;gap:8px}.tools button{font:inherit;padding:7px 14px;border-radius:7px;border:1px solid var(--line);background:#fff;cursor:pointer}.tools button.pri{background:#17603d;color:#fff;border-color:#17603d;font-weight:600}'
+ +'@media print{.tools{display:none}body{padding:0;max-width:none}h2{break-after:avoid}tr,li,svg{break-inside:avoid}@page{margin:16mm 14mm}}';
+function rapportHtml(){
+  const prosjekt=$('#prosjekt').value.trim()||'Utbyggingsområde', dato=new Date().toLocaleDateString('nb-NO',{day:'numeric',month:'long',year:'numeric'});
+  const sum=document.createElement('div');sum.innerHTML=summary();const vh=sum.querySelector('h2')?.textContent||'', vt=sum.querySelector('p')?.textContent||'', vc=sum.querySelector('.verdict')?.style.borderLeftColor||'#888';
+  const bar=sum.querySelector('.bar')?.outerHTML||'', leg=sum.querySelector('.legend')?.outerHTML||'';
+  const P=lagPlan(), totalTiltak=['u','a','r','k'].reduce((a,f)=>a+P[f].size,0);
+  return'<!doctype html><html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Naturrapport – '+esc(prosjekt)+'</title><link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700&display=swap" rel="stylesheet"><style>'+RCSS+'</style></head><body>'
+   +'<div class="tools"><button class="pri" onclick="print()">Skriv ut / lagre som PDF</button><button onclick="close()">Lukk</button></div>'
+   +'<h1>Natur- og artsrapport</h1><div class="sub" style="font-size:17px">'+esc(prosjekt)+'</div>'
+   +'<table class="meta-t" style="margin-top:10px;font-size:13px"><tr><td>Type utbygging</td><td><b>'+esc(APP[DATA.type]?.t||DATA.type)+'</b></td></tr><tr><td>Tiltaksområde</td><td>'+fmt(DATA.daa)+' daa</td></tr><tr><td>Influenssone</td><td>'+DATA.buf+' m rundt området</td></tr><tr><td>Funn fra</td><td>'+DATA.fra+'</td></tr><tr><td>Dato</td><td>'+esc(dato)+'</td></tr><tr><td>Datakilder</td><td>Artskart (Artsdatabanken), Naturbase (Miljødirektoratet), GBIF</td></tr></table>'
+   +'<p class="hint">Automatisk generert screening etter metoden i Miljødirektoratets veileder M-1941. Rapporten er et førsteutkast og må kvalitetssikres av fagkyndig.</p>'
+   +'<h2>1. Sammendrag</h2><div class="verdict" style="border-color:'+vc+'"><b>'+esc(vh)+'</b>'+esc(vt)+'</div>'+bar+leg
+   +'<h4>Hovedpunkter</h4><ul class="plan">'+hovedpunkter().map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>'
+   +'<table class="tab" style="margin-top:8px;width:auto"><tr><td>Rødlistearter</td><td><b>'+DATA.arter.length+'</b></td><td>Naturtyper</td><td><b>'+DATA.natur.length+'</b></td></tr><tr><td>Fremmedarter</td><td><b>'+DATA.fremmed.length+'</b></td><td>Verneområder</td><td><b>'+DATA.vern.length+'</b></td></tr><tr><td>Arter totalt (GBIF)</td><td><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b></td><td>Foreslåtte tiltak</td><td><b>'+totalTiltak+'</b></td></tr></table>'
+   +(DATA.errs.length?'<p class="warn">Noen datakilder svarte ikke da rapporten ble laget: '+DATA.errs.map(esc).join('; ')+'. Resultatet kan være ufullstendig.</p>':'')
+   +'<h2>2. Kart over området</h2>'+kartSvg()
+   +'<h2>3. Tilnærming for '+esc(TYPE_N[DATA.type]||DATA.type)+'</h2>'+tilnaerming().replace(/<p class="hint">Generelle råd[^<]*<\/p>/,'')
+   +'<h2>4. Artsoversikt</h2><p class="hint">Rødlistearter (Norsk rødliste 2021) med funn i tiltaksområdet og influenssonen, sortert etter viktighet: konsekvens, verdi, sårbarhet for typen utbygging og avstand. Konsekvens vises før → etter valgte tiltak.</p>'+artsTabell(true)
+   +(DATA.fremmed.length?'<h4>Fremmedarter</h4><table class="tab"><tr><th>Art</th><th>Risiko</th><th>Funn</th><th>Håndtering</th></tr>'+DATA.fremmed.slice().sort((a,b)=>b.inne-a.inne||a.minD-b.minD).map(s=>'<tr><td><b>'+esc(s.navn)+'</b><br><i class="sci">'+esc(s.sci)+'</i></td><td>'+badge(s.status)+'</td><td>'+(s.inne?s.inne+' innenfor':fmt(s.minD)+' m unna')+'</td><td>'+esc(fremmedTiltak(s))+'</td></tr>').join('')+'</table>':'')
+   +'<h2>5. Naturtyper og verneområder</h2>'+naturTabell()
+   +'<h2>6. Tiltak etter tiltakshierarkiet</h2>'+tabPlan().replace('Endrer du type utbygging over, oppdateres planen. ','')
+   +'<h2>7. Metode og forbehold</h2>'+tabMetode()
+   +'<p class="hint" style="margin-top:30px">Laget med Artskonsekvens · '+esc(location.href.split('#')[0])+'</p>'
+   +'</body></html>';
+}
+function aapneRapport(){
+  const html=rapportHtml(), w=window.open('','_blank');
+  if(w){w.document.open();w.document.write(html);w.document.close();return;}
+  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([html],{type:'text/html'}));a.download='naturrapport.html';document.body.appendChild(a);a.click();a.remove();
+}
 function render(){
   if(!DATA)return;
-  const tabs=[['arter','Rødlistearter ('+DATA.arter.length+')'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+DATA.fremmed.length+')'],['plan','Tiltaksplan'],['metode','Metode']];
-  const body={arter:tabArter,natur:tabNatur,fremmed:tabFremmed,plan:tabPlan,metode:tabMetode}[TAB]();
+  const tabs=[['oversikt','Artsoversikt ('+DATA.arter.length+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+DATA.fremmed.length+')'],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
+  const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
   $('#results').innerHTML=summary()+'<section class="card"><div class="tabs">'+tabs.map(([k,l])=>'<button data-tab="'+k+'" class="'+(k===TAB?'on':'')+'">'+l+'</button>').join('')+'</div><div>'+body+'</div>'
-   +'<div class="btns"><button id="csv">Last ned CSV</button><button id="print">Skriv ut / PDF</button><button id="nullstill">Nullstill vurderinger</button></div></section>';
+   +'<div class="btns"><button class="pri" id="rapport">Lag rapport</button><button id="csv">Last ned CSV</button><button id="nullstill">Nullstill vurderinger</button></div></section>';
 }
 $('#results').addEventListener('click',e=>{
   const t=e.target.closest('[data-tab]');if(t){TAB=t.dataset.tab;render();return;}
-  if(e.target.id==='print')window.print();
+  if(e.target.id==='rapport')aapneRapport();
   if(e.target.id==='nullstill'){OVR={};store.set('ak_ovr',OVR);render();}
   if(e.target.id==='csv')csv();
 });
@@ -713,6 +902,7 @@ function csv(){
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='artskonsekvens.csv';document.body.appendChild(a);a.click();a.remove();
 }
 
+$('#prosjekt').value=store.get('ak_prosjekt')||'';$('#prosjekt').addEventListener('input',e=>store.set('ak_prosjekt',e.target.value));
 const saved=store.get('ak_area');if(saved){try{setArea(saved,true)}catch(e){}}
 }
 </script>
