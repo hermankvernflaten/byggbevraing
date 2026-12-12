@@ -153,7 +153,7 @@ const PLANSTATUS={1:'Planlegging igangsatt',2:'Planforslag',3:'Vedtatt',4:'Opphe
 const RF4={1001:'Bebyggelse og anlegg',1110:'Boligbebyggelse',1111:'Boliger – frittliggende småhus',1112:'Boliger – konsentrert småhus',1113:'Boliger – blokk',1120:'Fritidsbebyggelse',1130:'Sentrumsformål',1150:'Forretninger',1160:'Offentlig eller privat tjenesteyting',1300:'Næringsbebyggelse',1400:'Idrettsanlegg',1800:'Kombinert bebyggelse og anlegg',2010:'Veg',2011:'Kjøreveg',2012:'Fortau',2015:'Gang-/sykkelveg',2019:'Annen veggrunn – grøntareal',2080:'Parkering',3001:'Grønnstruktur',3020:'Naturområde',3030:'Turdrag',3031:'Turveg',3040:'Friområde',3050:'Park',3060:'Vegetasjonsskjerm',5100:'LNFR',5110:'Landbruksformål',5130:'Friluftsformål',6600:'Naturområde i sjø og vassdrag',6700:'Friluftsområde i sjø og vassdrag'};
 const RFG4={1:'Bebyggelse og anlegg',2:'Samferdsel og teknisk infrastruktur',3:'Grønnstruktur',4:'Forsvaret',5:'Landbruk, natur og friluftsliv (LNFR)',6:'Bruk og vern av sjø og vassdrag'};
 const RFG3={1:'Byggeområde',2:'Landbruksområde',3:'Offentlig trafikkområde',4:'Friområde',5:'Fareområde',6:'Spesialområde',7:'Fellesområde',8:'Kombinert formål'};
-const rfNavn=k=>{k=String(k||'');if(!k)return'Ukjent formål';if(k.length===4)return RF4[k]||RFG4[k[0]]||'Formål '+k;if(k.length===3)return RFG3[k[0]]||'Formål '+k;return'Formål '+k};
+const rfNavn=k=>{k=String(k||'');if(!k)return'Ukjent formål';if(k.length===4)return RF4[k]||RFG4[k[0]]||'Annet formål (kode '+k+')';if(k.length===3)return RFG3[k[0]]||'Annet formål (kode '+k+')';return'Annet formål (kode '+k+')'};
 /* «Grønt» formål: grønnstruktur, LNFR, natur/friluft i sjø og vassdrag, og eldre landbruks- og friområder */
 const rfGronn=k=>{k=String(k||'');return k.length===4?/^(3|5|66|67)/.test(k):k.length===3?/^[24]/.test(k):false};
 const HENSYN={angittHensyn:{510:'Landbruk',520:'Reindrift',530:'Friluftsliv',540:'Grønnstruktur',550:'Landskap',560:'Bevaring naturmiljø',570:'Bevaring kulturmiljø'},fare:{310:'Ras- og skredfare',320:'Flomfare',330:'Radonfare',370:'Høyspenningsanlegg'},'båndlegging':{710:'Båndlagt for regulering',720:'Båndlagt etter naturmangfoldloven',730:'Båndlagt etter kulturminneloven',740:'Båndlagt etter andre lover'},sikring:{110:'Nedslagsfelt drikkevann',120:'Grunnvannsforsyning'},'støy':{210:'Rød støysone',220:'Gul støysone'}};
@@ -778,7 +778,7 @@ function planAnalyse(rp){
     }
   }
   /* Summer arealformål per plan og formål */
-  for(const a of formal){const pl=planer[a.plan];const m=pl?pl.formal:(planer._ukjent||(planer._ukjent={formal:{}})).formal;const x=m[a.kode]||(m[a.kode]={kode:a.kode,navn:a.navn,gronn:a.gronn,ov:0,felt:new Set()});x.ov+=a.ov;if(a.felt)x.felt.add(a.felt);}
+  for(const a of formal){const pl=planer[a.plan];const m=pl?pl.formal:(planer._ukjent||(planer._ukjent={formal:{}})).formal;const x=m[a.navn]||(m[a.navn]={kode:a.kode,navn:a.navn,gronn:a.gronn,ov:0,felt:new Set()});x.ov+=a.ov;if(a.felt)x.felt.add(a.felt);}
   const ukjent=planer._ukjent;delete planer._ukjent;
   const liste=Object.values(planer).map(pl=>({...pl,formal:Object.values(pl.formal).sort((a,b)=>b.ov-a.ov)})).sort((a,b)=>(b.ov>0)-(a.ov>0)||(b.dato||'').localeCompare(a.dato||'')||b.ov-a.ov);
   const gjeld=s=>!['4','5'].includes(s);
