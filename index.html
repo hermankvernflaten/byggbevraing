@@ -758,7 +758,7 @@ function analyse(rl,fa,gb,nt,vo,errs,fra){
 function planAnalyse(rp){
   if(!rp)return null;
   const daaArea=turf.area(AREA);
-  const ovl=f=>{try{const i=turf.intersect(AREA,f);return i?turf.area(i):0}catch(e){return 0}};
+  const ovl=f=>{try{const i=turf.intersect(AREA,f),a=i?turf.area(i):0;return a<20?0:a}catch(e){return 0}};/* flak under 20 m² langs felles grenser teller ikke */
   const pid=p=>(p['arealplanId.kommunenummer']||'')+'_'+(p['arealplanId.planidentifikasjon']||'');
   const planer={}, formal=[], hensyn=[];
   for(const f of rp.features){
@@ -872,14 +872,15 @@ function planTabell(rapport){
   if(!P.planer.length)return'<p class="empty">Fant ingen reguleringsplaner for området i den nasjonale plankopien. Enten er området ikke regulert (da gjelder kommuneplanens arealdel), eller kommunen leverer ikke planene sine til kopien (Oslo gjør det for eksempel ikke). Sjekk kommunens planinnsyn.</p>';
   const stat=s=>['4','5'].includes(s)?' <small style="color:var(--cr)">('+esc(PLANSTATUS[s])+')</small>':s&&s!=='3'?' <small>('+esc(PLANSTATUS[s]||s)+')</small>':'';
   const lenke=p=>p.link?'<a target="_blank" href="'+esc(safeUrl(p.link))+'">'+(rapport?esc(p.link):'planinnsyn')+'</a>':'';
-  const fm=p=>p.formal.length?p.formal.map(f=>(f.gronn?'<b style="color:var(--acc)">':'')+esc(f.navn)+(f.felt.size?' ('+esc([...f.felt].slice(0,4).join(', '))+')':'')+(f.gronn?'</b>':'')+' '+fmt1(f.ov/1000)+' daa').join('<br>'):'<small>ikke hentet</small>';
+  const d1=m=>m<50?'&lt;0,1':fmt1(m/1000);
+  const fm=p=>p.formal.length?p.formal.map(f=>(f.gronn?'<b style="color:var(--acc)">':'')+esc(f.navn)+(f.felt.size?' ('+esc([...f.felt].slice(0,4).join(', '))+')':'')+(f.gronn?'</b>':'')+' '+d1(f.ov)+' daa').join('<br>'):'<small>ikke hentet</small>';
   let h='';
   if(P.gronnDaa>0.05)h+='<p class="warn">Ca. <b>'+fmt1(P.gronnDaa)+' daa</b> av tiltaksområdet er regulert til grønnstruktur, LNFR (landbruk, natur og friluftsliv) eller friområde. Utbygging der krever normalt ny reguleringsplan eller dispensasjon, og naturverdiene var trolig en del av grunnen til at arealet ble satt av.</p>';
   const nh=P.hensyn.filter(x=>x.natur);
   if(nh.length)h+='<p class="warn">Tiltaksområdet berører hensynssoner for natur, landskap eller friluftsliv: '+esc([...new Set(nh.map(x=>x.navn))].join(', '))+'. Se bestemmelsene i planen.</p>';
   h+='<p class="hint" style="margin:4px 0">'+inne.length+' plan(er) overlapper tiltaksområdet'+(P.regDaa>0?' og dekker ca. '+fmt1(P.regDaa)+' av '+fmt1(DATA.daa)+' daa':'')+'. Der flere planer overlapper, gjelder normalt den nyeste for det aktuelle arealet.</p>';
-  if(inne.length)h+='<div class="scroll"><table class="tab ov"><tr><th>Plan</th><th>Type og vedtak</th><th>Innenfor</th><th>Arealformål innenfor tiltaksområdet</th></tr>'+inne.map(p=>'<tr><td><b>'+esc(p.navn)+'</b>'+stat(p.status)+'<br><small>PlanID '+esc(p.id)+(p.kommune?' · '+esc(p.kommune):'')+'</small>'+(lenke(p)?'<br><small>'+lenke(p)+'</small>':'')+'</td><td>'+esc(p.type)+(p.dato?'<br><small>'+esc(p.dato)+'</small>':'')+'</td><td>'+fmt1(p.ov/1000)+' daa<br><small>'+Math.round(p.frac*100)+' %</small></td><td>'+fm(p)+'</td></tr>').join('')+'</table></div>';
-  if(P.hensyn.length){const hs={};P.hensyn.forEach(x=>{const k=x.navn+'|'+x.beskr;(hs[k]||(hs[k]={...x,ov:0})).ov+=x.ov});h+=(rapport?'<h4>Hensynssoner og båndlegging innenfor</h4>':'<h3 class="h3">Hensynssoner og båndlegging innenfor</h3>')+'<table class="tab"><tr><th>Sone</th><th>Beskrivelse</th><th>Areal</th></tr>'+Object.values(hs).map(x=>'<tr><td>'+(x.natur?'<b>':'')+esc(x.navn)+(x.natur?'</b>':'')+(x.sonenavn?' <small>'+esc(x.sonenavn)+'</small>':'')+'</td><td>'+esc(x.beskr)+'</td><td>'+fmt1(x.ov/1000)+' daa</td></tr>').join('')+'</table>';}
+  if(inne.length)h+='<div class="scroll"><table class="tab ov"><tr><th>Plan</th><th>Type og vedtak</th><th>Innenfor</th><th>Arealformål innenfor tiltaksområdet</th></tr>'+inne.map(p=>'<tr><td><b>'+esc(p.navn)+'</b>'+stat(p.status)+'<br><small>PlanID '+esc(p.id)+(p.kommune?' · '+esc(p.kommune):'')+'</small>'+(lenke(p)?'<br><small>'+lenke(p)+'</small>':'')+'</td><td>'+esc(p.type)+(p.dato?'<br><small>'+esc(p.dato)+'</small>':'')+'</td><td>'+d1(p.ov)+' daa<br><small>'+Math.round(p.frac*100)+' %</small></td><td>'+fm(p)+'</td></tr>').join('')+'</table></div>';
+  if(P.hensyn.length){const hs={};P.hensyn.forEach(x=>{const k=x.navn+'|'+x.beskr;(hs[k]||(hs[k]={...x,ov:0})).ov+=x.ov});h+=(rapport?'<h4>Hensynssoner og båndlegging innenfor</h4>':'<h3 class="h3">Hensynssoner og båndlegging innenfor</h3>')+'<table class="tab"><tr><th>Sone</th><th>Beskrivelse</th><th>Areal</th></tr>'+Object.values(hs).map(x=>'<tr><td>'+(x.natur?'<b>':'')+esc(x.navn)+(x.natur?'</b>':'')+(x.sonenavn?' <small>'+esc(x.sonenavn)+'</small>':'')+'</td><td>'+esc(x.beskr)+'</td><td>'+d1(x.ov)+' daa</td></tr>').join('')+'</table>';}
   if(naer.length)h+=(rapport?'<h4>Planer i influenssonen</h4>':'<h3 class="h3">Planer i influenssonen</h3>')+'<p class="hint" style="margin:2px 0">'+naer.slice(0,25).map(p=>esc(p.navn)+' ('+esc(p.id)+(p.dato?', '+esc(p.dato.slice(0,4)):'')+')'+(p.link&&!rapport?' '+lenke(p):'')).join(' · ')+(naer.length>25?' · og '+(naer.length-25)+' til':'')+'</p>';
   if(P.stikkprove)h+='<p class="hint">Stort område: arealformål og hensynssoner er hentet som stikkprøver i et rutenett, så små felt kan mangle. Planområdene er komplette.</p>';
   if(P.delvis)h+='<p class="hint">Noen spørringer mot plantjenesten feilet; listen kan være ufullstendig.</p>';
