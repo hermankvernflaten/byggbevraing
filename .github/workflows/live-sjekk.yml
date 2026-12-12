@@ -1,0 +1,31 @@
+name: Live-sjekk av nettsiden
+
+# Kjører hver mandag kl. 06:05 UTC (07:05 norsk vintertid), før den ukentlige agenten,
+# og kan startes manuelt fra fanen «Actions» på GitHub.
+on:
+  schedule:
+    - cron: '5 6 * * 1'
+  workflow_dispatch:
+  # Kjører også når selve sjekken endres, så endringen blir testet før den tas i bruk.
+  pull_request:
+    paths:
+      - '.github/**'
+
+permissions:
+  contents: read
+
+jobs:
+  sjekk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Installer nettleser
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Sjekk nettsiden og datakildene
+        run: node .github/scripts/sjekk-live.mjs
