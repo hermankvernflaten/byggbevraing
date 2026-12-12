@@ -147,6 +147,21 @@ const KL={'-4':'4 minus – svært alvorlig miljøskade','-3':'3 minus – alvor
 const KC={'-4':'var(--k4)','-3':'var(--k3)','-2':'var(--k2)','-1':'var(--k1)','0':'var(--k0)'};
 const kons=(v,p)=>KM[v][Math.max(0,Math.min(4,p))];
 const MOBILE=new Set(['Fugler','Pattedyr','Flaggermus','Fisk']);
+/* Reguleringsplaner (SOSI-kodelister, PBL 2008 med firesifrede koder og PBL 1985 med tresifrede) */
+const PLANTYPE={30:'Eldre reguleringsplan',31:'Mindre reguleringsendring',32:'Bebyggelsesplan',33:'Bebyggelsesplan',34:'Områderegulering',35:'Detaljregulering'};
+const PLANSTATUS={1:'Planlegging igangsatt',2:'Planforslag',3:'Vedtatt',4:'Opphevet',5:'Utgått/erstattet',6:'Vedtatt med utsatt rettsvirkning',8:'Overstyrt'};
+const RF4={1001:'Bebyggelse og anlegg',1110:'Boligbebyggelse',1111:'Boliger – frittliggende småhus',1112:'Boliger – konsentrert småhus',1113:'Boliger – blokk',1120:'Fritidsbebyggelse',1130:'Sentrumsformål',1150:'Forretninger',1160:'Offentlig eller privat tjenesteyting',1300:'Næringsbebyggelse',1400:'Idrettsanlegg',1800:'Kombinert bebyggelse og anlegg',2010:'Veg',2011:'Kjøreveg',2012:'Fortau',2015:'Gang-/sykkelveg',2019:'Annen veggrunn – grøntareal',2080:'Parkering',3001:'Grønnstruktur',3020:'Naturområde',3030:'Turdrag',3031:'Turveg',3040:'Friområde',3050:'Park',3060:'Vegetasjonsskjerm',5100:'LNFR',5110:'Landbruksformål',5130:'Friluftsformål',6600:'Naturområde i sjø og vassdrag',6700:'Friluftsområde i sjø og vassdrag'};
+const RFG4={1:'Bebyggelse og anlegg',2:'Samferdsel og teknisk infrastruktur',3:'Grønnstruktur',4:'Forsvaret',5:'Landbruk, natur og friluftsliv (LNFR)',6:'Bruk og vern av sjø og vassdrag'};
+const RFG3={1:'Byggeområde',2:'Landbruksområde',3:'Offentlig trafikkområde',4:'Friområde',5:'Fareområde',6:'Spesialområde',7:'Fellesområde',8:'Kombinert formål'};
+const rfNavn=k=>{k=String(k||'');if(!k)return'Ukjent formål';if(k.length===4)return RF4[k]||RFG4[k[0]]||'Formål '+k;if(k.length===3)return RFG3[k[0]]||'Formål '+k;return'Formål '+k};
+/* «Grønt» formål: grønnstruktur, LNFR, natur/friluft i sjø og vassdrag, og eldre landbruks- og friområder */
+const rfGronn=k=>{k=String(k||'');return k.length===4?/^(3|5|66|67)/.test(k):k.length===3?/^[24]/.test(k):false};
+const HENSYN={angittHensyn:{510:'Landbruk',520:'Reindrift',530:'Friluftsliv',540:'Grønnstruktur',550:'Landskap',560:'Bevaring naturmiljø',570:'Bevaring kulturmiljø'},fare:{310:'Ras- og skredfare',320:'Flomfare',330:'Radonfare',370:'Høyspenningsanlegg'},'båndlegging':{710:'Båndlagt for regulering',720:'Båndlagt etter naturmangfoldloven',730:'Båndlagt etter kulturminneloven',740:'Båndlagt etter andre lover'},sikring:{110:'Nedslagsfelt drikkevann',120:'Grunnvannsforsyning'},'støy':{210:'Rød støysone',220:'Gul støysone'}};
+const HTYPE={RpAngittHensynSone:'Hensynssone',RpFareSone:'Faresone',RpSikringSone:'Sikringssone',RpStøySone:'Støysone',RpBåndleggingSone:'Båndlegging',RpInfrastrukturSone:'Infrastruktursone',RpDetaljeringSone:'Detaljeringssone',RpGjennomføringSone:'Gjennomføringssone'};
+function hensynInfo(p){
+  for(const k of ['angittHensyn','fare','båndlegging','sikring','støy','infrastruktur','detaljering','gjennomføring'])if(p[k]!=null){const c=String(p[k]);return{kode:c,navn:HENSYN[k]?.[c]||(HTYPE[p.objekttypenavn]||'Hensynssone')+' '+c,natur:(k==='angittHensyn'&&/^5[3-6]0$/.test(c))||(k==='båndlegging'&&c==='720')};}
+  return{kode:'',navn:HTYPE[p.objekttypenavn]||p.objekttypenavn||'Sone',natur:false};
+}
 
 function gruppe(o){
   const k=o.kingdom,c=(o.klass||'').toLowerCase(),or=(o.order||'').toLowerCase(),p=(o.phylum||'').toLowerCase();
@@ -547,8 +562,10 @@ const graa=L.tileLayer('https://cache.kartverket.no/v1/wmts/1.0.0/topograatone/d
 const foto=L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',{maxZoom:19,attribution:'Esri World Imagery'});
 const wmsNat=L.tileLayer.wms('https://kart.miljodirektoratet.no/arcgis/services/naturtyper_nin/MapServer/WMSServer',{layers:'naturtyper_nin_alle',format:'image/png',transparent:true,opacity:.6,attribution:'Miljødirektoratet'});
 const wmsVern=L.tileLayer.wms('https://kart.miljodirektoratet.no/arcgis/services/vern/MapServer/WMSServer',{layers:'naturvern_omrade',format:'image/png',transparent:true,opacity:.5,attribution:'Miljødirektoratet'});
+const wmsPlan=L.tileLayer.wms('https://nap.ft.dibk.no/services/wms/reguleringsplaner/',{layers:'arealformal_vn2,hensynssoner_vn2,rpomrade_vn2',format:'image/png',transparent:true,opacity:.6,maxZoom:19,attribution:'Reguleringsplaner: kommunene/DiBK'});
+const planLayer=L.layerGroup();
 const drawn=new L.FeatureGroup().addTo(map), bufLayer=L.layerGroup().addTo(map), obsLayer=L.layerGroup().addTo(map), natLayer=L.layerGroup().addTo(map), soneLayer=L.layerGroup().addTo(map);
-L.control.layers({'Topografisk':topo,'Gråtone':graa,'Flyfoto':foto},{'Funn':obsLayer,'Naturtyper (hentet)':natLayer,'Naturtyper NiN (WMS)':wmsNat,'Verneområder (WMS)':wmsVern,'Influenssone':bufLayer,'Hensynssoner (forslag)':soneLayer}).addTo(map);
+L.control.layers({'Topografisk':topo,'Gråtone':graa,'Flyfoto':foto},{'Funn':obsLayer,'Naturtyper (hentet)':natLayer,'Naturtyper NiN (WMS)':wmsNat,'Verneområder (WMS)':wmsVern,'Reguleringsplaner (hentet)':planLayer,'Reguleringsplaner (WMS)':wmsPlan,'Influenssone':bufLayer,'Hensynssoner (forslag)':soneLayer}).addTo(map);
 map.addControl(new L.Control.Draw({edit:{featureGroup:drawn},draw:{polyline:false,circle:false,circlemarker:false,marker:false,polygon:{allowIntersection:false,shapeOptions:{color:'#17603d',weight:3}},rectangle:{shapeOptions:{color:'#17603d',weight:3}}}}));
 L.drawLocal.draw.toolbar.buttons.polygon='Tegn tiltaksområde';L.drawLocal.draw.toolbar.buttons.rectangle='Tegn rektangel';
 
@@ -641,14 +658,48 @@ async function vern(f){
   return j.features||[];
 }
 
+/* Reguleringsplaner fra den nasjonale plankopien (DiBK, før Kartverket). Vektor-API-et krever innlogging,
+   så vi bruker WMS GetFeatureInfo (åpent, CORS ok) med BUFFER rundt et rutenett av punkter. */
+const PLAN_WMS='https://nap.ft.dibk.no/services/wms/reguleringsplaner';
+function planGfi(lon,lat,halfM,layers){
+  const dLat=halfM/111320, dLon=dLat/Math.cos(lat*Math.PI/180);
+  return getJSON(PLAN_WMS+'?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS='+layers+'&QUERY_LAYERS='+layers+'&STYLES=&CRS=CRS:84&BBOX='+[lon-dLon,lat-dLat,lon+dLon,lat+dLat].map(v=>v.toFixed(6)).join(',')+'&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=application/json&FEATURE_COUNT=500&BUFFER=50',30000).then(j=>j.features||[]);
+}
+async function iKo(tasks,n){const out=[];let i=0;await Promise.all(Array.from({length:Math.min(n,tasks.length)},async()=>{while(i<tasks.length){const k=i++;out[k]=await tasks[k]();}}));return out;}
+function rutenett(f,stepM,maks){
+  const bb=turf.bbox(f), lat0=(bb[1]+bb[3])/2;
+  for(let step=stepM;;step*=1.25){
+    const dy=step/111320, dx=dy/Math.cos(lat0*Math.PI/180), pts=[];
+    for(let y=bb[1]+dy/2;y<bb[3]+dy/2;y+=dy)for(let x=bb[0]+dx/2;x<bb[2]+dx/2;x+=dx)if(turf.booleanPointInPolygon(turf.point([x,y]),f))pts.push([x,y]);
+    if(!pts.length)pts.push(turf.pointOnFeature(f).geometry.coordinates);
+    if(pts.length<=maks)return{pts,step};
+  }
+}
+async function regplaner(area,study){
+  /* 1) Planområder: få, store spørringer over hele influenssonen (laget har ingen målestokkgrense) */
+  const bb=turf.bbox(study), lat0=(bb[1]+bb[3])/2, kx=111320*Math.cos(lat0*Math.PI/180);
+  const wM=(bb[2]-bb[0])*kx, hM=(bb[3]-bb[1])*111320, n=Math.min(4,Math.max(1,Math.ceil(Math.max(wM,hM)/3000)));
+  const cw=(bb[2]-bb[0])/n, ch=(bb[3]-bb[1])/n, half=Math.max(150,0.75*Math.max(wM,hM)/n), oppg=[];
+  for(let i=0;i<n;i++)for(let j=0;j<n;j++)oppg.push(()=>planGfi(bb[0]+cw*(i+.5),bb[1]+ch*(j+.5),half,'rpomrade_vn2'));
+  /* 2) Arealformål og hensynssoner: vises bare i stor målestokk, så små vinduer i et rutenett over tiltaksområdet */
+  const g=rutenett(area,150,40);
+  g.pts.forEach(([x,y])=>oppg.push(()=>planGfi(x,y,110,'arealformal_vn2,hensynssoner_vn2')));
+  let feil=0;
+  const res=await iKo(oppg.map(t=>()=>t().catch(e=>{feil++;return[]})),6);
+  if(feil===oppg.length)throw new Error('plantjenesten svarte ikke');
+  const sett=new Map();
+  res.flat().forEach(f=>{const k=f.properties?.['identifikasjon.lokalId']||f.id;if(f.geometry&&!sett.has(k))sett.set(k,f)});
+  return{features:[...sett.values()],stikkprove:g.step>150,delvis:feil>0};
+}
+
 $('#hent').addEventListener('click',run);
 async function run(){
   if(!AREA)return;
   drawBuffer();
   const fra=+$('#fraAar').value||1990, wkt=toWKT(STUDY);
-  $('#hent').disabled=true;$('#results').innerHTML='<div class="card"><div class="loader"></div><p class="hint">Henter funn fra Artskart, naturtyper og verneområder fra Miljødirektoratet og artsrikdom fra GBIF …</p></div>';
+  $('#hent').disabled=true;$('#results').innerHTML='<div class="card"><div class="loader"></div><p class="hint">Henter funn fra Artskart, naturtyper og verneområder fra Miljødirektoratet, artsrikdom fra GBIF og reguleringsplaner fra kommunene …</p></div>';
   status('');
-  const [rl,fa,gb,nt,vo]=await Promise.allSettled([artskart(wkt,['CR','EN','VU','NT','DD'],fra),artskart(wkt,['SE','HI','PH'],fra),gbifRichness(wkt,fra),naturtyper(STUDY),vern(STUDY)]);
+  const [rl,fa,gb,nt,vo,rp]=await Promise.allSettled([artskart(wkt,['CR','EN','VU','NT','DD'],fra),artskart(wkt,['SE','HI','PH'],fra),gbifRichness(wkt,fra),naturtyper(STUDY),vern(STUDY),regplaner(AREA,STUDY)]);
   $('#hent').disabled=false;
   const errs=[];
   if(rl.status==='rejected')errs.push('Artskart (rødlistearter): '+rl.reason.message);
@@ -656,7 +707,9 @@ async function run(){
   if(gb.status==='rejected')errs.push('GBIF: '+gb.reason.message);
   if(nt.status==='rejected')errs.push('Naturtyper: '+nt.reason.message);
   if(vo.status==='rejected')errs.push('Verneområder: '+vo.reason.message);
+  if(rp.status==='rejected')errs.push('Reguleringsplaner: '+rp.reason.message);
   DATA=analyse(rl.value,fa.value,gb.value,nt.value||[],vo.value||[],errs,fra);
+  DATA.plan=planAnalyse(rp.value);
   OVR=store.get('ak_ovr')||{};
   drawMap();render();
 }
@@ -702,6 +755,37 @@ function analyse(rl,fa,gb,nt,vo,errs,fra){
   const vernInne=vo.map(f=>{let ov=0;try{const i=turf.intersect(AREA,f);ov=i?turf.area(i):0}catch(e){}const p=f.properties||{};const navn=p.offisieltNavn||p.navn||p.NAVN||Object.entries(p).find(([k,v])=>/navn/i.test(k)&&typeof v==='string')?.[1]||'Verneområde';const vf=p.verneformAggregert||p.verneform||p.VERNEFORM||Object.entries(p).find(([k])=>/verneform/i.test(k))?.[1]||'';return{navn,vf,ov,geo:f,url:p.faktaark,forskrift:p.verneforskrift}});
   return{arter,fremmed,gb,natur,vern:vernInne,soner,errs,fra,buf,type,rlTot:rl?.total||0,capped:rl?.capped||fa?.capped,daa:turf.area(AREA)/1000};
 }
+function planAnalyse(rp){
+  if(!rp)return null;
+  const daaArea=turf.area(AREA);
+  const ovl=f=>{try{const i=turf.intersect(AREA,f);return i?turf.area(i):0}catch(e){return 0}};
+  const pid=p=>(p['arealplanId.kommunenummer']||'')+'_'+(p['arealplanId.planidentifikasjon']||'');
+  const planer={}, formal=[], hensyn=[];
+  for(const f of rp.features){
+    const p=f.properties||{}, t=String(f.id||'').split('.')[0];
+    if(/^rpomrade/.test(t)||p.objekttypenavn==='RpOmråde'){
+      let nær=true;try{nær=turf.booleanIntersects(f,STUDY)}catch(e){}
+      if(!nær)continue;
+      const ov=ovl(f);
+      planer[pid(p)]={id:p['arealplanId.planidentifikasjon']||'',knr:p['arealplanId.kommunenummer']||'',navn:p.plannavn||'(uten navn)',type:PLANTYPE[p.plantype]||'Reguleringsplan',status:String(p.planstatus||''),dato:(p.ikrafttredelsesdato||p.vedtakEndeligPlanDato||'').slice(0,10),link:p.link,kommune:p['kopidata.originalDatavert']||'',ov,frac:ov/daaArea,geo:f,formal:{}};
+    }else if(p['arealformål']!=null||p['reguleringsformål']!=null){
+      const ov=ovl(f);if(ov<=0)continue;
+      const kode=String(p['arealformål']??p['reguleringsformål']);
+      formal.push({plan:pid(p),kode,navn:rfNavn(kode),gronn:rfGronn(kode),felt:p.feltbetegnelse||'',ov});
+    }else if(/Sone$/.test(p.objekttypenavn||'')){
+      const ov=ovl(f);if(ov<=0)continue;
+      hensyn.push({plan:pid(p),...hensynInfo(p),sonenavn:p.hensynSonenavn||'',beskr:p.beskrivelse||'',ov});
+    }
+  }
+  /* Summer arealformål per plan og formål */
+  for(const a of formal){const pl=planer[a.plan];const m=pl?pl.formal:(planer._ukjent||(planer._ukjent={formal:{}})).formal;const x=m[a.kode]||(m[a.kode]={kode:a.kode,navn:a.navn,gronn:a.gronn,ov:0,felt:new Set()});x.ov+=a.ov;if(a.felt)x.felt.add(a.felt);}
+  const ukjent=planer._ukjent;delete planer._ukjent;
+  const liste=Object.values(planer).map(pl=>({...pl,formal:Object.values(pl.formal).sort((a,b)=>b.ov-a.ov)})).sort((a,b)=>(b.ov>0)-(a.ov>0)||(b.dato||'').localeCompare(a.dato||'')||b.ov-a.ov);
+  const gjeld=s=>!['4','5'].includes(s);
+  const gronnDaa=formal.filter(a=>a.gronn&&gjeld(planer[a.plan]?.status||'3')).reduce((s,a)=>s+a.ov,0)/1000;
+  const regDaa=(()=>{try{const fs=liste.filter(p=>p.ov>0&&gjeld(p.status)).map(p=>turf.intersect(AREA,p.geo)).filter(Boolean);if(!fs.length)return 0;return turf.area(fs.reduce((a,b)=>{try{return turf.union(a,b)||a}catch(e){return a}}))/1000}catch(e){return liste.filter(p=>p.ov>0).reduce((s,p)=>s+p.ov,0)/1000}})();
+  return{planer:liste,ukjentFormal:ukjent?Object.values(ukjent.formal):[],hensyn:hensyn.sort((a,b)=>b.natur-a.natur||b.ov-a.ov),gronnDaa,regDaa,stikkprove:rp.stikkprove,delvis:rp.delvis};
+}
 const ovr=id=>OVR[id]||(OVR[id]={t:{}});
 function resid(s){
   const o=ovr(s.id);let p=o.pav??s.pav0;const t=o.t;
@@ -713,7 +797,9 @@ function resid(s){
 
 /* ---------- Kart av resultat ---------- */
 function drawMap(){
-  obsLayer.clearLayers();natLayer.clearLayers();soneLayer.clearLayers();
+  obsLayer.clearLayers();natLayer.clearLayers();soneLayer.clearLayers();planLayer.clearLayers();
+  (DATA.plan?.planer||[]).forEach(p=>L.geoJSON(p.geo,{style:{color:'#b45309',weight:1.5,dashArray:'6 4',fill:false}}).bindPopup('<b>'+esc(p.navn)+'</b><br>'+esc(p.type)+' · '+esc(PLANSTATUS[p.status]||'')+(p.dato?' · '+esc(p.dato):'')+'<br>PlanID '+esc(p.id)+(p.link?'<br><a target="_blank" href="'+esc(safeUrl(p.link))+'">Se planen i kommunens planinnsyn</a>':'')).addTo(planLayer));
+  if(DATA.plan?.planer.length&&!map.hasLayer(planLayer))planLayer.addTo(map);
   DATA.arter.filter(s=>s.soneGeo&&s.soneDaa>0).forEach(s=>L.geoJSON(s.soneGeo,{style:{color:'#7c3aed',weight:1.5,dashArray:'4 3',fillOpacity:.12}}).bindPopup('<b>Foreslått hensynssone</b><br>'+esc(s.navn)+' ('+esc(s.status)+'), '+s.soneR+' m<br>ca. '+fmt1(s.soneDaa)+' daa innenfor tiltaksområdet').addTo(soneLayer));
   const ncol={4:'#8b0016',3:'#d63a1e',2:'#f08c00',1:'#9aa5a0'};
   DATA.natur.forEach(n=>L.geoJSON(n.geo,{style:{color:ncol[n.verdi]||'#888',weight:1,fillOpacity:.25}}).bindPopup('<b>'+esc(n.Naturtype)+'</b><br>Lokalitetskvalitet: '+esc(n.kv)+'<br><a target="_blank" href="'+esc(safeUrl(n.Faktaark))+'">Faktaark</a>').addTo(natLayer));
@@ -743,7 +829,7 @@ function summary(){
   const kunnskap=(DATA.gb?.occ??0)<50?'<p class="warn">Svakt kunnskapsgrunnlag: bare '+fmt(DATA.gb?.occ||0)+' registrerte funn av alle arter i GBIF for området. Konklusjonen er usikker, og feltkartlegging anbefales.</p>':'';
   return'<section class="card verdict" style="border-left-color:'+col+'"><h2>'+esc(v)+'</h2><p style="margin:0">'+esc(txt)+'</p>'
    +'<div class="bar">'+seg+'</div><div class="legend">'+[-4,-3,-2,-1,0].map(k=>'<span><span class="dot" style="background:'+KC[k]+'"></span>'+(k<0?(-k)+' minus':'0')+': '+c(k)+(c0(k)!==c(k)?' (før tiltak '+c0(k)+')':'')+'</span>').join('')+'</div>'
-   +'<div class="stats"><div class="stat"><b>'+fmt(DATA.daa)+'</b><span>daa nedbygd</span></div><div class="stat"><b>'+DATA.arter.length+'</b><span>rødlistearter</span></div><div class="stat"><b>'+DATA.fremmed.length+'</b><span>fremmedarter</span></div><div class="stat"><b>'+DATA.natur.length+'</b><span>naturtyper</span></div><div class="stat"><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b><span>arter totalt (GBIF)</span></div></div>'
+   +'<div class="stats"><div class="stat"><b>'+fmt(DATA.daa)+'</b><span>daa nedbygd</span></div><div class="stat"><b>'+DATA.arter.length+'</b><span>rødlistearter</span></div><div class="stat"><b>'+DATA.fremmed.length+'</b><span>fremmedarter</span></div><div class="stat"><b>'+DATA.natur.length+'</b><span>naturtyper</span></div><div class="stat"><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b><span>arter totalt (GBIF)</span></div><div class="stat"><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b><span>reguleringsplaner</span></div></div>'
    +kunnskap
    +(DATA.errs.length?'<p class="err">Noen kilder svarte ikke: '+DATA.errs.map(esc).join('; ')+'</p>':'')
    +(DATA.capped?'<p class="hint">Mange funn i området: bare de 15 000 første funnene per kategori er tatt med.</p>':'')
@@ -779,6 +865,27 @@ function tabNatur(){
   const nt=DATA.natur.length?DATA.natur.map(n=>'<div class="sp"><div class="top">'+kbadge(n.k)+'<span class="nm">'+esc(n.Naturtype)+'</span><span class="sci">'+esc(n['Områdenavn']||'')+'</span></div><div class="meta">Lokalitetskvalitet: '+esc(n.kv)+' · '+(n.UK_Truet?'truet naturtype · ':'')+(n.UK_SentralØkosystemFunksjon?'sentral økosystemfunksjon · ':'')+'areal '+fmt(n.areal/1000)+' daa · '+(n.ov?fmt(n.ov/1000)+' daa ('+Math.round(n.frac*100)+' %) innenfor tiltaksområdet':'bare i influenssonen')+' · kartlagt '+esc(n['Kartleggingsår']||'?')+' · <a target="_blank" href="'+esc(safeUrl(n.Faktaark))+'">faktaark</a></div><div class="meta">Verdi: '+VERDI[n.verdi]+' · påvirkning: '+PAV[n.pav]+'</div><details><summary>Foreslåtte tiltak</summary>'+tiltakHtml({...naturTiltak(n),pos:[],art:[]})+'</details></div>').join(''):'<p class="empty">Ingen naturtyper kartlagt etter NiN (Miljødirektoratets instruks) i området. Mange områder er ikke kartlagt; se dekningskartet i Naturbase.</p>';
   return vt+'<h3 style="font-size:15px">Naturtyper (NiN)</h3>'+nt;
 }
+function planTabell(rapport){
+  const P=DATA.plan;
+  if(!P)return'<p class="err">Reguleringsplaner kunne ikke hentes. Sjekk kommunens planinnsyn.</p>';
+  const inne=P.planer.filter(p=>p.ov>0), naer=P.planer.filter(p=>!p.ov);
+  if(!P.planer.length)return'<p class="empty">Fant ingen reguleringsplaner for området i den nasjonale plankopien. Enten er området ikke regulert (da gjelder kommuneplanens arealdel), eller kommunen leverer ikke planene sine til kopien (Oslo gjør det for eksempel ikke). Sjekk kommunens planinnsyn.</p>';
+  const stat=s=>['4','5'].includes(s)?' <small style="color:var(--cr)">('+esc(PLANSTATUS[s])+')</small>':s&&s!=='3'?' <small>('+esc(PLANSTATUS[s]||s)+')</small>':'';
+  const lenke=p=>p.link?'<a target="_blank" href="'+esc(safeUrl(p.link))+'">'+(rapport?esc(p.link):'planinnsyn')+'</a>':'';
+  const fm=p=>p.formal.length?p.formal.map(f=>(f.gronn?'<b style="color:var(--acc)">':'')+esc(f.navn)+(f.felt.size?' ('+esc([...f.felt].slice(0,4).join(', '))+')':'')+(f.gronn?'</b>':'')+' '+fmt1(f.ov/1000)+' daa').join('<br>'):'<small>ikke hentet</small>';
+  let h='';
+  if(P.gronnDaa>0.05)h+='<p class="warn">Ca. <b>'+fmt1(P.gronnDaa)+' daa</b> av tiltaksområdet er regulert til grønnstruktur, LNFR (landbruk, natur og friluftsliv) eller friområde. Utbygging der krever normalt ny reguleringsplan eller dispensasjon, og naturverdiene var trolig en del av grunnen til at arealet ble satt av.</p>';
+  const nh=P.hensyn.filter(x=>x.natur);
+  if(nh.length)h+='<p class="warn">Tiltaksområdet berører hensynssoner for natur, landskap eller friluftsliv: '+esc([...new Set(nh.map(x=>x.navn))].join(', '))+'. Se bestemmelsene i planen.</p>';
+  h+='<p class="hint" style="margin:4px 0">'+inne.length+' plan(er) overlapper tiltaksområdet'+(P.regDaa>0?' og dekker ca. '+fmt1(P.regDaa)+' av '+fmt1(DATA.daa)+' daa':'')+'. Der flere planer overlapper, gjelder normalt den nyeste for det aktuelle arealet.</p>';
+  if(inne.length)h+='<div class="scroll"><table class="tab ov"><tr><th>Plan</th><th>Type og vedtak</th><th>Innenfor</th><th>Arealformål innenfor tiltaksområdet</th></tr>'+inne.map(p=>'<tr><td><b>'+esc(p.navn)+'</b>'+stat(p.status)+'<br><small>PlanID '+esc(p.id)+(p.kommune?' · '+esc(p.kommune):'')+'</small>'+(lenke(p)?'<br><small>'+lenke(p)+'</small>':'')+'</td><td>'+esc(p.type)+(p.dato?'<br><small>'+esc(p.dato)+'</small>':'')+'</td><td>'+fmt1(p.ov/1000)+' daa<br><small>'+Math.round(p.frac*100)+' %</small></td><td>'+fm(p)+'</td></tr>').join('')+'</table></div>';
+  if(P.hensyn.length){const hs={};P.hensyn.forEach(x=>{const k=x.navn+'|'+x.beskr;(hs[k]||(hs[k]={...x,ov:0})).ov+=x.ov});h+=(rapport?'<h4>Hensynssoner og båndlegging innenfor</h4>':'<h3 class="h3">Hensynssoner og båndlegging innenfor</h3>')+'<table class="tab"><tr><th>Sone</th><th>Beskrivelse</th><th>Areal</th></tr>'+Object.values(hs).map(x=>'<tr><td>'+(x.natur?'<b>':'')+esc(x.navn)+(x.natur?'</b>':'')+(x.sonenavn?' <small>'+esc(x.sonenavn)+'</small>':'')+'</td><td>'+esc(x.beskr)+'</td><td>'+fmt1(x.ov/1000)+' daa</td></tr>').join('')+'</table>';}
+  if(naer.length)h+=(rapport?'<h4>Planer i influenssonen</h4>':'<h3 class="h3">Planer i influenssonen</h3>')+'<p class="hint" style="margin:2px 0">'+naer.slice(0,25).map(p=>esc(p.navn)+' ('+esc(p.id)+(p.dato?', '+esc(p.dato.slice(0,4)):'')+')'+(p.link&&!rapport?' '+lenke(p):'')).join(' · ')+(naer.length>25?' · og '+(naer.length-25)+' til':'')+'</p>';
+  if(P.stikkprove)h+='<p class="hint">Stort område: arealformål og hensynssoner er hentet som stikkprøver i et rutenett, så små felt kan mangle. Planområdene er komplette.</p>';
+  if(P.delvis)h+='<p class="hint">Noen spørringer mot plantjenesten feilet; listen kan være ufullstendig.</p>';
+  h+='<p class="hint">Kilde: nasjonal kopi av kommunenes reguleringsplaner (DiBK, oppdateres daglig). Kopien kan mangle de nyeste vedtakene og noen kommuner. Planbestemmelsene og plankartet i kommunens planinnsyn er det som gjelder.</p>';
+  return h;
+}
 function tabFremmed(){
   if(!DATA.fremmed.length)return'<p class="empty">Ingen registrerte fremmedarter med høy eller svært høy risiko.</p>';
   return'<p class="hint">Fremmedarter kan spres med masser og maskiner. Bruk dette som grunnlag for en tiltaksplan mot fremmedarter.</p><ul class="hint"><li>Kartlegg og fjern forekomster før anleggsstart.</li><li>Ikke flytt jord fra forekomstene; lever til godkjent mottak.</li><li>Rengjør maskiner før de forlater området.</li><li>Bruk stedegne masser og frøblandinger ved revegetering.</li></ul>'
@@ -786,8 +893,8 @@ function tabFremmed(){
 }
 function tabMetode(){
   return'<ol class="hier"><li><b>1. Unngå</b>Velg lokalisering og avgrensning som holder viktige forekomster utenfor. Dette er det mest effektive tiltaket og skal vurderes først.</li><li><b>2. Avbøte</b>Begrens skaden der den ikke kan unngås: anleggstid, anleggsbelte, lys, passasjer, sedimentkontroll.</li><li><b>3. Restaurere</b>Istandsett påvirkede arealer etter anleggsfasen med stedegne masser og vegetasjon.</li><li><b>4. Kompensere</b>Erstatt gjenværende tap med sikring eller restaurering av tilsvarende natur andre steder. Endrer ikke konsekvensgraden i M-1941, men inngår i samlet vurdering.</li></ol>'
-   +'<h3 style="font-size:15px">Slik regnes det ut</h3><ul class="hint"><li><b>Verdi</b> fra Norsk rødliste 2021: CR og EN = svært stor, VU = stor, NT og DD = middels. Naturtyper: lokalitetskvalitet etter Miljødirektoratets instruks.</li><li><b>Fugl</b>: funn uten hekkeindikasjon (atferd eller merknad om reir, egg, unger, territorium) regnes som næringssøk eller overflyging og gir lavere påvirkning.</li><li><b>Påvirkning</b> (forslag): funn innenfor = ødelagt (stedbundne arter) eller sterkt forringet (mobile arter); inntil 50 m = forringet; ellers i influenssonen = noe forringet. Vindkraft og kraftlinjer gir ett trinn ekstra for fugl og flaggermus. Funn med usikker posisjon som kan ligge innenfor regnes minst som forringet.</li><li><b>Tiltak</b> (fanen Tiltaksplan og under hver art): bygges fra artsgruppe, rødlistekategori, om funnene ligger innenfor eller nær området, hekkeindikasjon, alder og nøyaktighet på funnene, naturtype, verneområder og valgt type utbygging. Hensynssoner: fugl med hekkeindikasjon 50 m (rovfugl og ugler 300 m), flaggermus 50 m, pattedyr 100 m, amfibier 150 m, krypdyr 30 m, fisk 20 m, insekter 20 m, karplanter 10 m, lav 50 m, sopp og moser 30 m, pluss funnets usikkerhet (inntil 50 m). Veiledende verdier.</li><li><b>Konsekvens</b> = verdi × påvirkning i en forenklet versjon av konsekvensvifta i M-1941. Unngå setter påvirkningen til høyst «noe forringet», avbøte og restaurere senker den ett trinn hver.</li><li><b>Samlet</b>: verneområde eller 4 minus etter tiltak gir «ikke bærekraftig»; 3 minus gir «tvilsom».</li></ul>'
-   +'<h3 style="font-size:15px">Forbehold</h3><p class="hint">Dette er en automatisk screening og et førsteutkast, ikke en konsekvensutredning. Manglende funn betyr ikke at arter mangler. Følsomme arter (f.eks. rovfugl) er ofte skjult eller grovt oppgitt i Artskart. Vurderingen erstatter ikke faglig skjønn, feltarbeid eller kravene i naturmangfoldloven §§ 8–12 og KU-forskriften. Kilder: Artskart (Artsdatabanken), Norsk rødliste for arter 2021, Fremmedartslista 2023, Naturbase (Miljødirektoratet), GBIF.</p>';
+   +'<h3 style="font-size:15px">Slik regnes det ut</h3><ul class="hint"><li><b>Verdi</b> fra Norsk rødliste 2021: CR og EN = svært stor, VU = stor, NT og DD = middels. Naturtyper: lokalitetskvalitet etter Miljødirektoratets instruks.</li><li><b>Fugl</b>: funn uten hekkeindikasjon (atferd eller merknad om reir, egg, unger, territorium) regnes som næringssøk eller overflyging og gir lavere påvirkning.</li><li><b>Påvirkning</b> (forslag): funn innenfor = ødelagt (stedbundne arter) eller sterkt forringet (mobile arter); inntil 50 m = forringet; ellers i influenssonen = noe forringet. Vindkraft og kraftlinjer gir ett trinn ekstra for fugl og flaggermus. Funn med usikker posisjon som kan ligge innenfor regnes minst som forringet.</li><li><b>Tiltak</b> (fanen Tiltaksplan og under hver art): bygges fra artsgruppe, rødlistekategori, om funnene ligger innenfor eller nær området, hekkeindikasjon, alder og nøyaktighet på funnene, naturtype, verneområder og valgt type utbygging. Hensynssoner: fugl med hekkeindikasjon 50 m (rovfugl og ugler 300 m), flaggermus 50 m, pattedyr 100 m, amfibier 150 m, krypdyr 30 m, fisk 20 m, insekter 20 m, karplanter 10 m, lav 50 m, sopp og moser 30 m, pluss funnets usikkerhet (inntil 50 m). Veiledende verdier.</li><li><b>Konsekvens</b> = verdi × påvirkning i en forenklet versjon av konsekvensvifta i M-1941. Unngå setter påvirkningen til høyst «noe forringet», avbøte og restaurere senker den ett trinn hver.</li><li><b>Reguleringsplaner</b>: planområder, arealformål og hensynssoner hentes fra den nasjonale kopien av kommunenes reguleringsplaner. Areal regulert til grønnstruktur, LNFR eller friområde og hensynssoner for natur, landskap og friluftsliv trekkes fram, men endrer ikke konsekvensgraden.</li><li><b>Samlet</b>: verneområde eller 4 minus etter tiltak gir «ikke bærekraftig»; 3 minus gir «tvilsom».</li></ul>'
+   +'<h3 style="font-size:15px">Forbehold</h3><p class="hint">Dette er en automatisk screening og et førsteutkast, ikke en konsekvensutredning. Manglende funn betyr ikke at arter mangler. Følsomme arter (f.eks. rovfugl) er ofte skjult eller grovt oppgitt i Artskart. Vurderingen erstatter ikke faglig skjønn, feltarbeid eller kravene i naturmangfoldloven §§ 8–12 og KU-forskriften. Kilder: Artskart (Artsdatabanken), Norsk rødliste for arter 2021, Fremmedartslista 2023, Naturbase (Miljødirektoratet), GBIF, nasjonal kopi av kommunenes reguleringsplaner (DiBK).</p>';
 }
 /* ---------- Rapport ---------- */
 function ringsOf(f){const g=f.geometry||f;if(!g)return[];if(g.type==='Polygon')return g.coordinates;if(g.type==='MultiPolygon')return g.coordinates.flat();if(g.type==='FeatureCollection')return g.features.flatMap(ringsOf);return[];}
@@ -827,6 +934,12 @@ function hovedpunkter(){
   if(nt.length)p.push(nt.length+' naturtype(r) med høy eller svært høy kvalitet ligger helt eller delvis innenfor.');
   const fr=DATA.fremmed.filter(s=>s.inne);
   if(fr.length)p.push(fr.length+' fremmedart(er) med høy risiko finnes innenfor og må håndteres før anleggsstart: '+kortN(fr.map(s=>s.navn))+'.');
+  if(DATA.plan){const P=DATA.plan, inn=P.planer.filter(x=>x.ov>0);
+    if(P.gronnDaa>0.05)p.push('Ca. '+fmt1(P.gronnDaa)+' daa av tiltaksområdet er regulert til grønnstruktur, LNFR eller friområde i gjeldende reguleringsplan. Utbygging der krever normalt omregulering eller dispensasjon.');
+    const nh=[...new Set(P.hensyn.filter(x=>x.natur).map(x=>x.navn))];
+    if(nh.length)p.push('Området berører hensynssone(r) i reguleringsplan: '+nh.join(', ')+'.');
+    if(inn.length)p.push('Området omfattes av '+inn.length+' reguleringsplan(er): '+kortN(inn.map(x=>x.navn))+'.');
+  }
   if((DATA.gb?.occ??0)<50)p.push('Kunnskapsgrunnlaget er svakt (få registrerte funn). Feltkartlegging anbefales før vedtak.');
   if(!p.length)p.push('Ingen tydelige konflikter i databasene. Det betyr ikke at området er uten verdier.');
   return p;
@@ -851,19 +964,20 @@ function rapportHtml(){
   return'<!doctype html><html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Naturrapport – '+esc(prosjekt)+'</title><link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700&display=swap" rel="stylesheet"><style>'+RCSS+'</style></head><body>'
    +'<div class="tools"><button class="pri" onclick="print()">Skriv ut / lagre som PDF</button><button onclick="close()">Lukk</button></div>'
    +'<h1>Natur- og artsrapport</h1><div class="sub" style="font-size:17px">'+esc(prosjekt)+'</div>'
-   +'<table class="meta-t" style="margin-top:10px;font-size:13px"><tr><td>Type utbygging</td><td><b>'+esc(APP[DATA.type]?.t||DATA.type)+'</b></td></tr><tr><td>Tiltaksområde</td><td>'+fmt(DATA.daa)+' daa</td></tr><tr><td>Influenssone</td><td>'+DATA.buf+' m rundt området</td></tr><tr><td>Funn fra</td><td>'+DATA.fra+'</td></tr><tr><td>Dato</td><td>'+esc(dato)+'</td></tr><tr><td>Datakilder</td><td>Artskart (Artsdatabanken), Naturbase (Miljødirektoratet), GBIF</td></tr></table>'
+   +'<table class="meta-t" style="margin-top:10px;font-size:13px"><tr><td>Type utbygging</td><td><b>'+esc(APP[DATA.type]?.t||DATA.type)+'</b></td></tr><tr><td>Tiltaksområde</td><td>'+fmt(DATA.daa)+' daa</td></tr><tr><td>Influenssone</td><td>'+DATA.buf+' m rundt området</td></tr><tr><td>Funn fra</td><td>'+DATA.fra+'</td></tr><tr><td>Dato</td><td>'+esc(dato)+'</td></tr><tr><td>Datakilder</td><td>Artskart (Artsdatabanken), Naturbase (Miljødirektoratet), GBIF, reguleringsplaner (kommunene via DiBK)</td></tr></table>'
    +'<p class="hint">Automatisk generert screening etter metoden i Miljødirektoratets veileder M-1941. Rapporten er et førsteutkast og må kvalitetssikres av fagkyndig.</p>'
    +'<h2>1. Sammendrag</h2><div class="verdict" style="border-color:'+vc+'"><b>'+esc(vh)+'</b>'+esc(vt)+'</div>'+bar+leg
    +'<h4>Hovedpunkter</h4><ul class="plan">'+hovedpunkter().map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>'
-   +'<table class="tab" style="margin-top:8px;width:auto"><tr><td>Rødlistearter</td><td><b>'+DATA.arter.length+'</b></td><td>Naturtyper</td><td><b>'+DATA.natur.length+'</b></td></tr><tr><td>Fremmedarter</td><td><b>'+DATA.fremmed.length+'</b></td><td>Verneområder</td><td><b>'+DATA.vern.length+'</b></td></tr><tr><td>Arter totalt (GBIF)</td><td><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b></td><td>Foreslåtte tiltak</td><td><b>'+totalTiltak+'</b></td></tr></table>'
+   +'<table class="tab" style="margin-top:8px;width:auto"><tr><td>Rødlistearter</td><td><b>'+DATA.arter.length+'</b></td><td>Naturtyper</td><td><b>'+DATA.natur.length+'</b></td></tr><tr><td>Fremmedarter</td><td><b>'+DATA.fremmed.length+'</b></td><td>Verneområder</td><td><b>'+DATA.vern.length+'</b></td></tr><tr><td>Arter totalt (GBIF)</td><td><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b></td><td>Foreslåtte tiltak</td><td><b>'+totalTiltak+'</b></td></tr><tr><td>Reguleringsplaner</td><td><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b></td><td></td><td></td></tr></table>'
    +(DATA.errs.length?'<p class="warn">Noen datakilder svarte ikke da rapporten ble laget: '+DATA.errs.map(esc).join('; ')+'. Resultatet kan være ufullstendig.</p>':'')
    +'<h2>2. Kart over området</h2>'+kartSvg()
    +'<h2>3. Tilnærming for '+esc(TYPE_N[DATA.type]||DATA.type)+'</h2>'+tilnaerming().replace(/<p class="hint">Generelle råd[^<]*<\/p>/,'')
    +'<h2>4. Artsoversikt</h2><p class="hint">Rødlistearter (Norsk rødliste 2021) med funn i tiltaksområdet og influenssonen, sortert etter viktighet: konsekvens, verdi, sårbarhet for typen utbygging og avstand. Konsekvens vises før → etter valgte tiltak.</p>'+artsTabell(true)
    +(DATA.fremmed.length?'<h4>Fremmedarter</h4><table class="tab"><tr><th>Art</th><th>Risiko</th><th>Funn</th><th>Håndtering</th></tr>'+DATA.fremmed.slice().sort((a,b)=>b.inne-a.inne||a.minD-b.minD).map(s=>'<tr><td><b>'+esc(s.navn)+'</b><br><i class="sci">'+esc(s.sci)+'</i></td><td>'+badge(s.status)+'</td><td>'+(s.inne?s.inne+' innenfor':fmt(s.minD)+' m unna')+'</td><td>'+esc(fremmedTiltak(s))+'</td></tr>').join('')+'</table>':'')
    +'<h2>5. Naturtyper og verneområder</h2>'+naturTabell()
-   +'<h2>6. Tiltak etter tiltakshierarkiet</h2>'+tabPlan().replace('Endrer du type utbygging over, oppdateres planen. ','')
-   +'<h2>7. Metode og forbehold</h2>'+tabMetode()
+   +'<h2>6. Reguleringsplaner</h2>'+planTabell(true)
+   +'<h2>7. Tiltak etter tiltakshierarkiet</h2>'+tabPlan().replace('Endrer du type utbygging over, oppdateres planen. ','')
+   +'<h2>8. Metode og forbehold</h2>'+tabMetode()
    +'<p class="hint" style="margin-top:30px">Laget med Artskonsekvens · '+esc(location.href.split('#')[0])+'</p>'
    +'</body></html>';
 }
@@ -874,8 +988,8 @@ function aapneRapport(){
 }
 function render(){
   if(!DATA)return;
-  const tabs=[['oversikt','Artsoversikt ('+DATA.arter.length+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+DATA.fremmed.length+')'],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
-  const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
+  const tabs=[['oversikt','Artsoversikt ('+DATA.arter.length+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+DATA.fremmed.length+')'],['planer','Reguleringsplaner'+(DATA.plan?' ('+DATA.plan.planer.filter(p=>p.ov>0).length+')':'')],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
+  const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,planer:()=>planTabell(false),tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
   $('#results').innerHTML=summary()+'<section class="card"><div class="tabs">'+tabs.map(([k,l])=>'<button data-tab="'+k+'" class="'+(k===TAB?'on':'')+'">'+l+'</button>').join('')+'</div><div>'+body+'</div>'
    +'<div class="btns"><button class="pri" id="rapport">Lag rapport</button><button id="csv">Last ned CSV</button><button id="nullstill">Nullstill vurderinger</button></div></section>';
 }
@@ -897,6 +1011,7 @@ function csv(){
   const rows=[['Type','Norsk navn','Vitenskapelig navn','Kategori','Gruppe','Funn','Funn innenfor','Nærmeste (m)','Sist sett','Verdi','Påvirkning','Konsekvens','Tiltak','Konsekvens etter tiltak','Foreslåtte tiltak']];
   DATA.arter.forEach(s=>{const o=ovr(s.id),p=o.pav??s.pav0;rows.push(['Rødlisteart',s.navn,s.sci,s.status,s.gruppe,s.n,s.inne,Math.round(s.minD),s.sist,VERDI[s.verdi],PAV[p],KL[kons(s.verdi,p)],Object.keys(o.t).filter(k=>o.t[k]).map(k=>({u:'Unngå',a:'Avbøte',r:'Restaurere',k:'Kompensere'})[k]).join(' + '),KL[kons(s.verdi,resid(s))],(t=>[...t.pos.map(p=>p.t),...t.art,...t.u,...t.a,...t.r,...t.k].join(' | '))(tiltakForArt(s,DATA.type))])});
   DATA.natur.forEach(n=>rows.push(['Naturtype',n.Naturtype,n.Naturtypekode,n.kv,n['Hovedøkosystem'],'','',Math.round(n.ov),n['Kartleggingsår'],VERDI[n.verdi],PAV[n.pav],KL[n.k],'',KL[n.k],(t=>[...t.u,...t.a,...t.r,...t.k].join(' | '))(naturTiltak(n))]));
+  (DATA.plan?.planer||[]).filter(p=>p.ov>0).forEach(p=>rows.push(['Reguleringsplan',p.navn,p.id,PLANSTATUS[p.status]||p.status,p.type,'','',0,p.dato,'','','','','',p.formal.map(f=>f.navn+' '+fmt1(f.ov/1000)+' daa').join(' | ')+(p.link?' | '+p.link:'')]));
   DATA.fremmed.forEach(s=>rows.push(['Fremmedart',s.navn,s.sci,s.status,s.gruppe,s.n,s.inne,Math.round(s.minD),s.sist,'','','','','',fremmedTiltak(s)]));
   const blob=new Blob(['﻿'+rows.map(r=>r.map(q).join(';')).join('\n')],{type:'text/csv'});
   const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='artskonsekvens.csv';document.body.appendChild(a);a.click();a.remove();
