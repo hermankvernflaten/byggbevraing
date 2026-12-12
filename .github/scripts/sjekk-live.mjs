@@ -17,6 +17,10 @@ const kilder = [
     j => typeof j.count === 'number'],
   ['Miljødirektoratet naturtyper', esri('naturtyper_nin', 2), j => Array.isArray(j.features)],
   ['Miljødirektoratet verneområder', esri('vern', 0), j => Array.isArray(j.features)],
+  // Reguleringsplaner (nasjonal kopi hos DiBK): et punkt i Sandvika, Bærum, skal gi minst én plan.
+  ['DiBK reguleringsplaner',
+    'https://nap.ft.dibk.no/services/wms/reguleringsplaner?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetFeatureInfo&LAYERS=rpomrade_vn2&QUERY_LAYERS=rpomrade_vn2&STYLES=&CRS=CRS:84&BBOX=10.516,59.888,10.524,59.892&WIDTH=101&HEIGHT=101&I=50&J=50&INFO_FORMAT=application/json&FEATURE_COUNT=10&BUFFER=50',
+    j => Array.isArray(j.features) && j.features.length > 0 && 'plannavn' in j.features[0].properties],
   ['Kartverket stedsnavn',
     'https://ws.geonorge.no/stedsnavn/v1/navn?sok=Oslo&treffPerSide=1&utkoordsys=4326',
     j => Array.isArray(j.navn)],
