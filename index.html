@@ -647,14 +647,20 @@ const esriGeom=f=>{const g=turf.rewind(turf.simplify(f,{tolerance:0.00003}),{rev
 const NAT_LAYERS=[[2,'Svært høy',4],[3,'Høy',3],[4,'Moderat',2],[5,'Lav',1],[6,'Svært lav',1],[7,'Ikke kvalitetsvurdert',2]];
 async function naturtyper(f){
   const g=encodeURIComponent(esriGeom(f));
+  let feil=0;
   const res=await Promise.all(NAT_LAYERS.map(([id,kv,v])=>getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/naturtyper_nin/MapServer/'+id+'/query?f=geojson&outFields=Naturtype,Naturtypekode,Faktaark,Områdenavn,Kartleggingsår,UK_Truet,UK_NærTruet,UK_SentralØkosystemFunksjon,Hovedøkosystem,NiNID&returnGeometry=true&outSR=4326&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&geometry='+g)
-    .then(j=>(j.features||[]).map(x=>({...x,kv,v}))).catch(()=>[])));
-  return res.flat();
+    .then(j=>{if(j.error)throw new Error(j.error.message||'feil fra tjenesten');return(j.features||[]).map(x=>({...x,kv,v}))}).catch(()=>{feil++;return[]})));
+  /* Skill «ingen naturtyper funnet» fra «tjenesten svarte ikke», så et tomt svar ikke leses som at området er uten registrert natur */
+  if(feil===NAT_LAYERS.length)throw new Error('tjenesten svarte ikke');
+  const ut=res.flat();ut.feil=feil;
+  return ut;
 }
 async function vern(f){
   const meta=await getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/vern/MapServer?f=json');
-  const l=(meta.layers||[]).find(x=>x.name==='naturvern_omrade');if(!l)return[];
+  if(meta.error)throw new Error(meta.error.message||'feil fra tjenesten');
+  const l=(meta.layers||[]).find(x=>x.name==='naturvern_omrade');if(!l)throw new Error('fant ikke laget naturvern_omrade');
   const j=await getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/vern/MapServer/'+l.id+'/query?f=geojson&outFields=*&returnGeometry=true&outSR=4326&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&geometry='+encodeURIComponent(esriGeom(f)));
+  if(j.error)throw new Error(j.error.message||'feil fra tjenesten');
   return j.features||[];
 }
 
@@ -706,6 +712,7 @@ async function run(){
   if(fa.status==='rejected')errs.push('Artskart (fremmedarter): '+fa.reason.message);
   if(gb.status==='rejected')errs.push('GBIF: '+gb.reason.message);
   if(nt.status==='rejected')errs.push('Naturtyper: '+nt.reason.message);
+  else if(nt.value.feil)errs.push('Naturtyper: '+nt.value.feil+' av '+NAT_LAYERS.length+' kvalitetslag svarte ikke, så noen naturtyper kan mangle');
   if(vo.status==='rejected')errs.push('Verneområder: '+vo.reason.message);
   if(rp.status==='rejected')errs.push('Reguleringsplaner: '+rp.reason.message);
   DATA=analyse(rl.value,fa.value,gb.value,nt.value||[],vo.value||[],errs,fra);
