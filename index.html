@@ -55,6 +55,7 @@ button:disabled{opacity:.5;cursor:default}
 .tabs{display:flex;gap:4px;border-bottom:1px solid var(--line);flex-wrap:wrap}
 .tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;padding:8px 10px;color:var(--mut)}
 .tabs button.on{border-color:var(--acc);color:var(--ink);font-weight:600}
+.tabs button:focus-visible{outline:2px solid var(--acc);outline-offset:-2px}
 .sp{border-bottom:1px solid var(--line);padding:10px 0}
 .sp .top{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap}
 .sp .nm{font-weight:600}
@@ -998,11 +999,20 @@ function render(){
   if(!DATA)return;
   const tabs=[['oversikt','Artsoversikt ('+DATA.arter.length+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+DATA.fremmed.length+')'],['planer','Reguleringsplaner'+(DATA.plan?' ('+DATA.plan.planer.filter(p=>p.ov>0).length+')':'')],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
   const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,planer:()=>planTabell(false),tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
-  $('#results').innerHTML=summary()+'<section class="card"><div class="tabs">'+tabs.map(([k,l])=>'<button data-tab="'+k+'" class="'+(k===TAB?'on':'')+'">'+l+'</button>').join('')+'</div><div>'+body+'</div>'
+  $('#results').innerHTML=summary()+'<section class="card"><div class="tabs" role="tablist" aria-label="Resultater">'+tabs.map(([k,l])=>'<button type="button" role="tab" id="fane-'+k+'" aria-controls="fanepanel" aria-selected="'+(k===TAB)+'" tabindex="'+(k===TAB?0:-1)+'" data-tab="'+k+'" class="'+(k===TAB?'on':'')+'">'+l+'</button>').join('')+'</div><div role="tabpanel" id="fanepanel" aria-labelledby="fane-'+TAB+'">'+body+'</div>'
    +'<div class="btns"><button class="pri" id="rapport">Lag rapport</button><button id="csv">Last ned CSV</button><button id="nullstill">Nullstill vurderinger</button></div></section>';
 }
+/* Fanebytte tegner resultatene på nytt; sett fokus tilbake på valgt fane så tastaturbrukere ikke mister plassen */
+function velgFane(k){TAB=k;render();$('#fane-'+k)?.focus();}
+$('#results').addEventListener('keydown',e=>{
+  const t=e.target.closest('[role=tab]');if(!t)return;
+  const alle=[...document.querySelectorAll('#results [role=tab]')],i=alle.indexOf(t);
+  const j={ArrowRight:i+1,ArrowLeft:i-1,Home:0,End:alle.length-1}[e.key];
+  if(j==null)return;
+  e.preventDefault();velgFane(alle[(j+alle.length)%alle.length].dataset.tab);
+});
 $('#results').addEventListener('click',e=>{
-  const t=e.target.closest('[data-tab]');if(t){TAB=t.dataset.tab;render();return;}
+  const t=e.target.closest('[data-tab]');if(t){velgFane(t.dataset.tab);return;}
   if(e.target.id==='rapport')aapneRapport();
   if(e.target.id==='nullstill'){OVR={};store.set('ak_ovr',OVR);render();}
   if(e.target.id==='csv')csv();
