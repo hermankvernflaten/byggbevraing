@@ -114,7 +114,7 @@ details ul{margin:4px 0;padding-left:18px}
           <option value="vannkraft">Vannkraft / småkraft</option>
         </select></div>
       <div><label for="buffer">Influenssone (m)</label><input type="number" id="buffer" value="200" min="0" max="5000" step="50"></div>
-      <div><label for="fraAar">Funn fra år</label><input type="number" id="fraAar" value="1990" min="1800" max="2026"></div>
+      <div><label for="fraAar">Funn fra år</label><input type="number" id="fraAar" value="1990" min="1800"></div>
     </div>
     <div class="btns">
       <button class="pri" id="hent" disabled>Hent arter og natur</button>
@@ -483,6 +483,7 @@ function tilnaerming(){
 /* Artsoversikt: tabell sortert etter viktighet */
 function artsTabell(rapport){
   const r=rangert();
+  if(DATA.ikkeHentet.arter)return IKKE_HENTET;
   if(!r.length)return'<p class="empty">Ingen rødlistede arter registrert i området og influenssonen siden '+DATA.fra+'.</p>';
   const per={};DATA.arter.forEach(s=>per[s.gruppe]=(per[s.gruppe]||0)+1);
   const kat=['CR','EN','VU','NT','DD'].map(k=>[k,DATA.arter.filter(s=>s.status===k).length]).filter(x=>x[1]);
@@ -636,9 +637,10 @@ async function artskart(wkt,statuses,fra){
   const first=await getJSON(base+'&pageIndex=0');
   let obs=first.Observations||[];
   const pages=Math.min(first.TotalPages||1,15);
-  const rest=await Promise.all(Array.from({length:pages-1},(_,i)=>getJSON(base+'&pageIndex='+(i+1)).then(j=>j.Observations||[]).catch(()=>[])));
+  let feil=0;
+  const rest=await Promise.all(Array.from({length:pages-1},(_,i)=>getJSON(base+'&pageIndex='+(i+1)).then(j=>j.Observations||[]).catch(()=>{feil++;return[]})));
   rest.forEach(r=>obs=obs.concat(r));
-  return{obs,total:first.TotalCount||obs.length,capped:(first.TotalPages||1)>15};
+  return{obs,feil,pages,total:first.TotalCount||obs.length,capped:(first.TotalPages||1)>15};
 }
 async function gbifRichness(wkt,fra){
   const u='https://api.gbif.org/v1/occurrence/search?country=NO&hasCoordinate=true&limit=0&facet=speciesKey&facetLimit=5000&year='+fra+',2100&geometry='+encodeURIComponent(wkt);
@@ -646,17 +648,43 @@ async function gbifRichness(wkt,fra){
 }
 const esriGeom=f=>{const g=turf.rewind(turf.simplify(f,{tolerance:0.00003}),{reverse:true}).geometry;const rings=g.type==='Polygon'?g.coordinates:g.coordinates.flat();return JSON.stringify({rings,spatialReference:{wkid:4326}})};
 const NAT_LAYERS=[[2,'Svært høy',4],[3,'Høy',3],[4,'Moderat',2],[5,'Lav',1],[6,'Svært lav',1],[7,'Ikke kvalitetsvurdert',2]];
+/* Reserve: Miljødirektoratet flytter kartene til kart3 (naturtyper er varslet fra 04.01.2027). Svarer ikke den gamle adressen, prøves den nye.
+   Der heter feltene f.eks. offisielt_navn i stedet for offisieltNavn, så feltnavnene oversettes til dem resten av siden bruker. */
+const KART3='https://kart3.miljodirektoratet.no/arcgis/rest/services/';
+const NAT_FELT=['Naturtype','Naturtypekode','Faktaark','Områdenavn','Kartleggingsår','UK_Truet','UK_NærTruet','UK_SentralØkosystemFunksjon','Hovedøkosystem','NiNID'];
+const VERN_FELT=['offisieltNavn','navn','verneform','verneformAggregert','faktaark','verneforskrift'];
+const NAT_NAVN={2:/sv[a-z]*rt_hoe?y_kvalitet/,3:/(?<!sv[a-z]*rt_)hoe?y_kvalitet/,4:/moderat_kvalitet/,5:/(?<!sv[a-z]*rt_)lav_kvalitet/,6:/sv[a-z]*rt_lav_kvalitet/,7:/ikke_kvalitetsvurdert/};
+const feltKey=k=>k.toLowerCase().replace(/_/g,'').replace(/æ/g,'ae').replace(/ø/g,'oe').replace(/å/g,'aa');
+const oversett=(p,felt)=>{const m={};Object.entries(p||{}).forEach(([k,v])=>m[feltKey(k)]=v);const ut={};felt.forEach(k=>{if(m[feltKey(k)]!==undefined)ut[k]=m[feltKey(k)]});return ut;};
+const esriSjekk=j=>{if(j.error)throw new Error(j.error.message||'feil fra tjenesten');return j;};
+const kart3Lag=async tj=>esriSjekk(await getJSON(KART3+tj+'/MapServer?f=json')).layers||[];
+const kart3Hent=async(tj,id,g,felt)=>(esriSjekk(await getJSON(KART3+tj+'/MapServer/'+id+'/query?f=geojson&outFields=*&returnGeometry=true&outSR=4326&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&geometry='+g)).features||[]).map(x=>({...x,properties:oversett(x.properties,felt)}));
+async function naturtyperNy(g){
+  const lag=await kart3Lag('naturtyper_land');
+  const valg=NAT_LAYERS.map(([id,kv,v])=>({l:lag.find(x=>NAT_NAVN[id].test(x.name)),kv,v}));
+  if(valg.some(x=>!x.l))throw new Error('kjenner ikke igjen kartlagene på den nye adressen');
+  const ut=(await Promise.all(valg.map(({l,kv,v})=>kart3Hent('naturtyper_land',l.id,g,NAT_FELT).then(a=>a.map(x=>({...x,kv,v})))))).flat();
+  if(ut.some(x=>!x.properties.Naturtype))throw new Error('kjenner ikke igjen feltene på den nye adressen');
+  ut.feil=0;return ut;
+}
+async function vernNy(g){
+  const l=(await kart3Lag('vern')).find(x=>x.name==='naturvern_omraade');if(!l)throw new Error('fant ikke laget naturvern_omraade');
+  return kart3Hent('vern',l.id,g,VERN_FELT);
+}
 async function naturtyper(f){
   const g=encodeURIComponent(esriGeom(f));
   let feil=0;
   const res=await Promise.all(NAT_LAYERS.map(([id,kv,v])=>getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/naturtyper_nin/MapServer/'+id+'/query?f=geojson&outFields=Naturtype,Naturtypekode,Faktaark,Områdenavn,Kartleggingsår,UK_Truet,UK_NærTruet,UK_SentralØkosystemFunksjon,Hovedøkosystem,NiNID&returnGeometry=true&outSR=4326&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&geometry='+g)
     .then(j=>{if(j.error)throw new Error(j.error.message||'feil fra tjenesten');return(j.features||[]).map(x=>({...x,kv,v}))}).catch(()=>{feil++;return[]})));
   /* Skill «ingen naturtyper funnet» fra «tjenesten svarte ikke», så et tomt svar ikke leses som at området er uten registrert natur */
-  if(feil===NAT_LAYERS.length)throw new Error('tjenesten svarte ikke');
+  if(feil===NAT_LAYERS.length){try{return await naturtyperNy(g)}catch(e){throw new Error('tjenesten svarte ikke')}}
   const ut=res.flat();ut.feil=feil;
   return ut;
 }
 async function vern(f){
+  try{return await vernGammel(f)}catch(e){try{return await vernNy(encodeURIComponent(esriGeom(f)))}catch(e2){throw e}}
+}
+async function vernGammel(f){
   const meta=await getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/vern/MapServer?f=json');
   if(meta.error)throw new Error(meta.error.message||'feil fra tjenesten');
   const l=(meta.layers||[]).find(x=>x.name==='naturvern_omrade');if(!l)throw new Error('fant ikke laget naturvern_omrade');
@@ -710,7 +738,9 @@ async function run(){
   $('#hent').disabled=false;
   const errs=[];
   if(rl.status==='rejected')errs.push('Artskart (rødlistearter): '+rl.reason.message);
+  else if(rl.value.feil)errs.push('Artskart (rødlistearter): '+rl.value.feil+' av '+rl.value.pages+' sider med funn kom ikke fram, så noen arter kan mangle');
   if(fa.status==='rejected')errs.push('Artskart (fremmedarter): '+fa.reason.message);
+  else if(fa.value.feil)errs.push('Artskart (fremmedarter): '+fa.value.feil+' av '+fa.value.pages+' sider med funn kom ikke fram, så noen arter kan mangle');
   if(gb.status==='rejected')errs.push('GBIF: '+gb.reason.message);
   if(nt.status==='rejected')errs.push('Naturtyper: '+nt.reason.message);
   else if(nt.value.feil)errs.push('Naturtyper: '+nt.value.feil+' av '+NAT_LAYERS.length+' kvalitetslag svarte ikke, så noen naturtyper kan mangle');
@@ -718,6 +748,9 @@ async function run(){
   if(rp.status==='rejected')errs.push('Reguleringsplaner: '+rp.reason.message);
   DATA=analyse(rl.value,fa.value,gb.value,nt.value||[],vo.value||[],errs,fra);
   DATA.plan=planAnalyse(rp.value);
+  /* Kilder som konklusjonen bygger på, men som helt eller delvis ikke svarte */
+  DATA.mangler=[[rl,'rødlistearter'],[nt,'naturtyper'],[vo,'verneområder']].filter(([x])=>x.status==='rejected'||x.value.feil).map(x=>x[1]);
+  DATA.ikkeHentet={arter:rl.status==='rejected',fremmed:fa.status==='rejected',natur:nt.status==='rejected',vern:vo.status==='rejected'};
   OVR=store.get('ak_ovr')||{};
   drawMap();render();
 }
@@ -821,6 +854,8 @@ function drawMap(){
 /* ---------- Visning ---------- */
 const badge=s=>'<span class="badge" style="background:'+(RL[s]?.c||'var(--dd)')+'">'+esc(s)+'</span>';
 const kbadge=k=>'<span class="badge" style="background:'+KC[k]+'">'+(k<0?(-k)+' minus':'0')+'</span>';
+const IKKE_HENTET='<p class="warn">Kunne ikke hentes nå. At listen er tom, betyr ikke at det ikke finnes noe her. Prøv «Hent arter og natur» på nytt om litt.</p>';
+const antall=k=>DATA.ikkeHentet[k]?'–':DATA[k].length;
 function summary(){
   const ks=DATA.arter.map(s=>kons(s.verdi,resid(s))).concat(DATA.natur.map(n=>n.k));
   const ks0=DATA.arter.map(s=>kons(s.verdi,ovr(s.id).pav??s.pav0)).concat(DATA.natur.map(n=>n.k));
@@ -832,12 +867,18 @@ function summary(){
   else if(c(-2)){v='Akseptabel med tiltak';col='var(--k2)';txt='Betydelig miljøskade for '+c(-2)+' forekomst(er). Avbøtende tiltak og oppfølging bør innarbeides i planbestemmelsene.';}
   else if(DATA.arter.length||DATA.natur.length){v='Lav konflikt';col='var(--k1)';txt='Registrerte forekomster får begrenset konsekvens med valgte forutsetninger.';}
   else{v='Ingen registrerte konflikter – men kunnskapen kan mangle';col='var(--k0)';txt='Fravær av funn betyr ikke fravær av arter. Vurder feltkartlegging før vedtak (naturmangfoldloven § 8 og § 9).';}
+  /* Et tomt svar fra en kilde som er nede skal ikke leses som at området er uten konflikt */
+  if(DATA.mangler.length){
+    const m=DATA.mangler.join(' og ');
+    if(!vernTreff&&!c(-4)&&!c(-3)&&!c(-2)){v='Kan ikke konkludere – data mangler';col='var(--k2)';txt='Opplysninger om '+m+' ble ikke hentet fullstendig. Vent litt og trykk «Hent arter og natur» på nytt før du bruker resultatet.';}
+    else txt+=' Opplysninger om '+m+' ble ikke hentet fullstendig, så konflikten kan være større enn vist.';
+  }
   const tot=ks.length||1;
   const seg=[-4,-3,-2,-1,0].map(k=>'<i style="width:'+(c(k)/tot*100)+'%;background:'+KC[k]+'" title="'+esc(KL[k])+': '+c(k)+'"></i>').join('');
-  const kunnskap=(DATA.gb?.occ??0)<50?'<p class="warn">Svakt kunnskapsgrunnlag: bare '+fmt(DATA.gb?.occ||0)+' registrerte funn av alle arter i GBIF for området. Konklusjonen er usikker, og feltkartlegging anbefales.</p>':'';
+  const kunnskap=DATA.gb&&DATA.gb.occ<50?'<p class="warn">Svakt kunnskapsgrunnlag: bare '+fmt(DATA.gb.occ)+' registrerte funn av alle arter i GBIF for området. Konklusjonen er usikker, og feltkartlegging anbefales.</p>':'';
   return'<section class="card verdict" style="border-left-color:'+col+'"><h2>'+esc(v)+'</h2><p style="margin:0">'+esc(txt)+'</p>'
    +'<div class="bar">'+seg+'</div><div class="legend">'+[-4,-3,-2,-1,0].map(k=>'<span><span class="dot" style="background:'+KC[k]+'"></span>'+(k<0?(-k)+' minus':'0')+': '+c(k)+(c0(k)!==c(k)?' (før tiltak '+c0(k)+')':'')+'</span>').join('')+'</div>'
-   +'<div class="stats"><div class="stat"><b>'+fmt(DATA.daa)+'</b><span>daa nedbygd</span></div><div class="stat"><b>'+DATA.arter.length+'</b><span>rødlistearter</span></div><div class="stat"><b>'+DATA.fremmed.length+'</b><span>fremmedarter</span></div><div class="stat"><b>'+DATA.natur.length+'</b><span>naturtyper</span></div><div class="stat"><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b><span>arter totalt (GBIF)</span></div><div class="stat"><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b><span>reguleringsplaner</span></div></div>'
+   +'<div class="stats"><div class="stat"><b>'+fmt(DATA.daa)+'</b><span>daa nedbygd</span></div><div class="stat"><b>'+antall('arter')+'</b><span>rødlistearter</span></div><div class="stat"><b>'+antall('fremmed')+'</b><span>fremmedarter</span></div><div class="stat"><b>'+antall('natur')+'</b><span>naturtyper</span></div><div class="stat"><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b><span>arter totalt (GBIF)</span></div><div class="stat"><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b><span>reguleringsplaner</span></div></div>'
    +kunnskap
    +(DATA.errs.length?'<p class="err">Noen kilder svarte ikke: '+DATA.errs.map(esc).join('; ')+'</p>':'')
    +(DATA.capped?'<p class="hint">Mange funn i området: bare de 15 000 første funnene per kategori er tatt med.</p>':'')
@@ -856,6 +897,7 @@ function spRow(s){
    +'<details><summary>Foreslåtte tiltak og metoder ('+esc(TYPE_N[DATA.type]||DATA.type)+')</summary>'+tiltakHtml(tiltakForArt(s,DATA.type))+'</details></div>';
 }
 function tabArter(){
+  if(DATA.ikkeHentet.arter)return IKKE_HENTET;
   let a=DATA.arter.slice();
   if(FILT.g)a=a.filter(s=>s.gruppe===FILT.g);
   if(FILT.s)a=a.filter(s=>s.status===FILT.s);
@@ -869,8 +911,8 @@ function tabArter(){
    +(a.length?a.map(spRow).join(''):'<p class="empty">Ingen rødlistede arter registrert i området og influenssonen siden '+DATA.fra+'. Det kan skyldes manglende kartlegging.</p>');
 }
 function tabNatur(){
-  const vt=DATA.vern.length?'<h3 style="font-size:15px">Verneområder</h3>'+DATA.vern.map(v=>'<div class="sp"><span class="nm">'+esc(v.navn)+'</span> <span class="meta">'+esc(v.vf)+' · '+(v.ov>0?'<b style="color:var(--cr)">'+fmt(v.ov/1000)+' daa overlapper tiltaksområdet</b>':'i influenssonen')+(v.url?' · <a target="_blank" href="'+esc(safeUrl(v.url))+'">faktaark</a>':'')+(v.forskrift?' · <a target="_blank" href="'+esc(safeUrl(v.forskrift))+'">verneforskrift</a>':'')+'</span></div>').join(''):'';
-  const nt=DATA.natur.length?DATA.natur.map(n=>'<div class="sp"><div class="top">'+kbadge(n.k)+'<span class="nm">'+esc(n.Naturtype)+'</span><span class="sci">'+esc(n['Områdenavn']||'')+'</span></div><div class="meta">Lokalitetskvalitet: '+esc(n.kv)+' · '+(n.UK_Truet?'truet naturtype · ':'')+(n.UK_SentralØkosystemFunksjon?'sentral økosystemfunksjon · ':'')+'areal '+fmt(n.areal/1000)+' daa · '+(n.ov?fmt(n.ov/1000)+' daa ('+Math.round(n.frac*100)+' %) innenfor tiltaksområdet':'bare i influenssonen')+' · kartlagt '+esc(n['Kartleggingsår']||'?')+' · <a target="_blank" href="'+esc(safeUrl(n.Faktaark))+'">faktaark</a></div><div class="meta">Verdi: '+VERDI[n.verdi]+' · påvirkning: '+PAV[n.pav]+'</div><details><summary>Foreslåtte tiltak</summary>'+tiltakHtml({...naturTiltak(n),pos:[],art:[]})+'</details></div>').join(''):'<p class="empty">Ingen naturtyper kartlagt etter NiN (Miljødirektoratets instruks) i området. Mange områder er ikke kartlagt; se dekningskartet i Naturbase.</p>';
+  const vt=DATA.ikkeHentet.vern?'<h3 style="font-size:15px">Verneområder</h3>'+IKKE_HENTET:DATA.vern.length?'<h3 style="font-size:15px">Verneområder</h3>'+DATA.vern.map(v=>'<div class="sp"><span class="nm">'+esc(v.navn)+'</span> <span class="meta">'+esc(v.vf)+' · '+(v.ov>0?'<b style="color:var(--cr)">'+fmt(v.ov/1000)+' daa overlapper tiltaksområdet</b>':'i influenssonen')+(v.url?' · <a target="_blank" href="'+esc(safeUrl(v.url))+'">faktaark</a>':'')+(v.forskrift?' · <a target="_blank" href="'+esc(safeUrl(v.forskrift))+'">verneforskrift</a>':'')+'</span></div>').join(''):'';
+  const nt=DATA.ikkeHentet.natur?IKKE_HENTET:DATA.natur.length?DATA.natur.map(n=>'<div class="sp"><div class="top">'+kbadge(n.k)+'<span class="nm">'+esc(n.Naturtype)+'</span><span class="sci">'+esc(n['Områdenavn']||'')+'</span></div><div class="meta">Lokalitetskvalitet: '+esc(n.kv)+' · '+(n.UK_Truet?'truet naturtype · ':'')+(n.UK_SentralØkosystemFunksjon?'sentral økosystemfunksjon · ':'')+'areal '+fmt(n.areal/1000)+' daa · '+(n.ov?fmt(n.ov/1000)+' daa ('+Math.round(n.frac*100)+' %) innenfor tiltaksområdet':'bare i influenssonen')+' · kartlagt '+esc(n['Kartleggingsår']||'?')+' · <a target="_blank" href="'+esc(safeUrl(n.Faktaark))+'">faktaark</a></div><div class="meta">Verdi: '+VERDI[n.verdi]+' · påvirkning: '+PAV[n.pav]+'</div><details><summary>Foreslåtte tiltak</summary>'+tiltakHtml({...naturTiltak(n),pos:[],art:[]})+'</details></div>').join(''):'<p class="empty">Ingen naturtyper kartlagt etter NiN (Miljødirektoratets instruks) i området. Mange områder er ikke kartlagt; se dekningskartet i Naturbase.</p>';
   return vt+'<h3 style="font-size:15px">Naturtyper (NiN)</h3>'+nt;
 }
 function planTabell(rapport){
@@ -896,6 +938,7 @@ function planTabell(rapport){
   return h;
 }
 function tabFremmed(){
+  if(DATA.ikkeHentet.fremmed)return IKKE_HENTET;
   if(!DATA.fremmed.length)return'<p class="empty">Ingen registrerte fremmedarter med høy eller svært høy risiko.</p>';
   return'<p class="hint">Fremmedarter kan spres med masser og maskiner. Bruk dette som grunnlag for en tiltaksplan mot fremmedarter.</p><ul class="hint"><li>Kartlegg og fjern forekomster før anleggsstart.</li><li>Ikke flytt jord fra forekomstene; lever til godkjent mottak.</li><li>Rengjør maskiner før de forlater området.</li><li>Bruk stedegne masser og frøblandinger ved revegetering.</li></ul>'
    +DATA.fremmed.sort((a,b)=>b.inne-a.inne||a.minD-b.minD).map(s=>'<div class="sp"><div class="top">'+badge(s.status)+'<span class="nm">'+esc(s.navn)+'</span><span class="sci">'+esc(s.sci)+'</span></div><div class="meta">'+esc(RL[s.status]?.n)+' · '+(s.inne?s.inne+' funn innenfor':'nærmeste '+fmt(s.minD)+' m unna')+(s.url?' · <a target="_blank" href="'+esc(safeUrl(s.url))+'">fremmedartsvurdering</a>':'')+'</div><div class="meta"><b>Håndtering:</b> '+esc(fremmedTiltak(s))+'</div></div>').join('');
@@ -927,8 +970,9 @@ function kartSvg(){
   return o+'</svg><div class="legend" style="margin-top:4px"><span><span class="dot" style="background:#17603d"></span>Tiltaksområde (heltrukket) og influenssone (stiplet)</span>'+(DATA.soner.daa?'<span><span class="dot" style="background:#7c3aed"></span>Foreslåtte hensynssoner</span>':'')+(DATA.natur.length?'<span><span class="dot" style="background:#d63a1e"></span>Naturtyper (farge etter kvalitet)</span>':'')+(DATA.vern.length?'<span><span class="dot" style="background:#1d4ed8"></span>Verneområder</span>':'')+['CR','EN','VU','NT','DD'].filter(k=>DATA.arter.some(s=>s.status===k)).map(k=>'<span><span class="dot" style="background:'+RL[k].c+'"></span>'+k+'</span>').join('')+(DATA.fremmed.length?'<span><span class="dot" style="background:var(--se)"></span>Fremmedarter</span>':'')+'</div>';
 }
 function naturTabell(){
-  if(!DATA.natur.length&&!DATA.vern.length)return'<p>Ingen naturtyper (NiN) eller verneområder er registrert i området og influenssonen. Mange områder er ikke kartlagt.</p>';
-  return(DATA.vern.length?'<table class="tab"><tr><th>Verneområde</th><th>Verneform</th><th>Overlapp</th></tr>'+DATA.vern.map(v=>'<tr><td>'+esc(v.navn)+'</td><td>'+esc(v.vf)+'</td><td>'+(v.ov>0?'<b>'+fmt1(v.ov/1000)+' daa innenfor</b>':'i influenssonen')+'</td></tr>').join('')+'</table>':'')
+  const mangler=['natur','vern'].filter(k=>DATA.ikkeHentet[k]).map(k=>'<p class="warn">'+(k==='natur'?'Naturtyper':'Verneområder')+' kunne ikke hentes da rapporten ble laget.</p>').join('');
+  if(!DATA.natur.length&&!DATA.vern.length)return mangler||'<p>Ingen naturtyper (NiN) eller verneområder er registrert i området og influenssonen. Mange områder er ikke kartlagt.</p>';
+  return mangler+(DATA.vern.length?'<table class="tab"><tr><th>Verneområde</th><th>Verneform</th><th>Overlapp</th></tr>'+DATA.vern.map(v=>'<tr><td>'+esc(v.navn)+'</td><td>'+esc(v.vf)+'</td><td>'+(v.ov>0?'<b>'+fmt1(v.ov/1000)+' daa innenfor</b>':'i influenssonen')+'</td></tr>').join('')+'</table>':'')
    +(DATA.natur.length?'<table class="tab" style="margin-top:8px"><tr><th>Naturtype</th><th>Kvalitet</th><th>Innenfor tiltaksområdet</th><th>Konsekvens</th></tr>'+DATA.natur.map(n=>'<tr><td>'+esc(n.Naturtype)+(n['Områdenavn']?'<br><small>'+esc(n['Områdenavn'])+'</small>':'')+(n.UK_Truet?'<br><small>truet naturtype</small>':'')+'</td><td>'+esc(n.kv)+'</td><td>'+(n.ov?fmt1(n.ov/1000)+' daa ('+Math.round(n.frac*100)+' %)':'bare i influenssonen')+'</td><td>'+kbadge(n.k)+'</td></tr>').join('')+'</table>':'');
 }
 function hovedpunkter(){
@@ -949,7 +993,8 @@ function hovedpunkter(){
     if(nh.length)p.push('Området berører hensynssone(r) i reguleringsplan: '+nh.join(', ')+'.');
     if(inn.length)p.push('Området omfattes av '+inn.length+' reguleringsplan(er): '+kortN(inn.map(x=>x.navn))+'.');
   }
-  if((DATA.gb?.occ??0)<50)p.push('Kunnskapsgrunnlaget er svakt (få registrerte funn). Feltkartlegging anbefales før vedtak.');
+  if(DATA.mangler.length)p.push('Opplysninger om '+DATA.mangler.join(' og ')+' ble ikke hentet fullstendig. Hent data på nytt før rapporten brukes.');
+  if(DATA.gb&&DATA.gb.occ<50)p.push('Kunnskapsgrunnlaget er svakt (få registrerte funn). Feltkartlegging anbefales før vedtak.');
   if(!p.length)p.push('Ingen tydelige konflikter i databasene. Det betyr ikke at området er uten verdier.');
   return p;
 }
@@ -977,7 +1022,7 @@ function rapportHtml(){
    +'<p class="hint">Automatisk generert screening etter metoden i Miljødirektoratets veileder M-1941. Rapporten er et førsteutkast og må kvalitetssikres av fagkyndig.</p>'
    +'<h2>1. Sammendrag</h2><div class="verdict" style="border-color:'+vc+'"><b>'+esc(vh)+'</b>'+esc(vt)+'</div>'+bar+leg
    +'<h4>Hovedpunkter</h4><ul class="plan">'+hovedpunkter().map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>'
-   +'<table class="tab" style="margin-top:8px;width:auto"><tr><td>Rødlistearter</td><td><b>'+DATA.arter.length+'</b></td><td>Naturtyper</td><td><b>'+DATA.natur.length+'</b></td></tr><tr><td>Fremmedarter</td><td><b>'+DATA.fremmed.length+'</b></td><td>Verneområder</td><td><b>'+DATA.vern.length+'</b></td></tr><tr><td>Arter totalt (GBIF)</td><td><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b></td><td>Foreslåtte tiltak</td><td><b>'+totalTiltak+'</b></td></tr><tr><td>Reguleringsplaner</td><td><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b></td><td></td><td></td></tr></table>'
+   +'<table class="tab" style="margin-top:8px;width:auto"><tr><td>Rødlistearter</td><td><b>'+antall('arter')+'</b></td><td>Naturtyper</td><td><b>'+antall('natur')+'</b></td></tr><tr><td>Fremmedarter</td><td><b>'+antall('fremmed')+'</b></td><td>Verneområder</td><td><b>'+antall('vern')+'</b></td></tr><tr><td>Arter totalt (GBIF)</td><td><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b></td><td>Foreslåtte tiltak</td><td><b>'+totalTiltak+'</b></td></tr><tr><td>Reguleringsplaner</td><td><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b></td><td></td><td></td></tr></table>'
    +(DATA.errs.length?'<p class="warn">Noen datakilder svarte ikke da rapporten ble laget: '+DATA.errs.map(esc).join('; ')+'. Resultatet kan være ufullstendig.</p>':'')
    +'<h2>2. Kart over området</h2>'+kartSvg()
    +'<h2>3. Tilnærming for '+esc(TYPE_N[DATA.type]||DATA.type)+'</h2>'+tilnaerming().replace(/<p class="hint">Generelle råd[^<]*<\/p>/,'')
@@ -997,7 +1042,7 @@ function aapneRapport(){
 }
 function render(){
   if(!DATA)return;
-  const tabs=[['oversikt','Artsoversikt ('+DATA.arter.length+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+DATA.fremmed.length+')'],['planer','Reguleringsplaner'+(DATA.plan?' ('+DATA.plan.planer.filter(p=>p.ov>0).length+')':'')],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
+  const tabs=[['oversikt','Artsoversikt ('+antall('arter')+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+antall('fremmed')+')'],['planer','Reguleringsplaner'+(DATA.plan?' ('+DATA.plan.planer.filter(p=>p.ov>0).length+')':'')],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
   const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,planer:()=>planTabell(false),tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
   $('#results').innerHTML=summary()+'<section class="card"><div class="tabs" role="tablist" aria-label="Resultater">'+tabs.map(([k,l])=>'<button type="button" role="tab" id="fane-'+k+'" aria-controls="fanepanel" aria-selected="'+(k===TAB)+'" tabindex="'+(k===TAB?0:-1)+'" data-tab="'+k+'" class="'+(k===TAB?'on':'')+'">'+l+'</button>').join('')+'</div><div role="tabpanel" id="fanepanel" aria-labelledby="fane-'+TAB+'">'+body+'</div>'
    +'<div class="btns"><button class="pri" id="rapport">Lag rapport</button><button id="csv">Last ned CSV</button><button id="nullstill">Nullstill vurderinger</button></div></section>';

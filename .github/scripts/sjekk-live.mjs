@@ -45,6 +45,30 @@ for (const [navn, url, sjekk] of kilder) {
   }
 }
 
+// Miljødirektoratet flytter naturtypekartet til kart3 (varslet hos Geonorge, gjelder fra 04.01.2027).
+// Skriv ut hvordan de nye tjenestene ser ut. Dette gir ikke feilkode, siden de gamle fortsatt kan være i bruk.
+const info = [];
+for (const svc of ['naturtyper_land', 'vern']) {
+  const base = `https://kart3.miljodirektoratet.no/arcgis/rest/services/${svc}/MapServer`;
+  try {
+    const hent = async u => {
+      const r = await fetch(u, { signal: AbortSignal.timeout(30000), headers: { Origin: 'https://hermankvernflaten.github.io' } });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      const j = await r.json();
+      if (j.error) throw new Error(JSON.stringify(j.error).slice(0, 200));
+      return [j, r.headers.get('access-control-allow-origin')];
+    };
+    const [meta, cors] = await hent(`${base}?f=json`);
+    info.push(`kart3 ${svc}: CORS ${cors}; formater ${meta.supportedQueryFormats}; lag ${meta.layers.map(l => `${l.id}=${l.name}(${l.type})`).join(', ')}`);
+    for (const l of meta.layers.filter(l => !/Group/.test(l.type || '')).slice(0, 1)) {
+      const [j] = await hent(`${base}/${l.id}/query?f=geojson&outFields=*&returnGeometry=false&inSR=4326&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultRecordCount=2&geometry=${ENV}`);
+      info.push(`kart3 ${svc}/${l.id}: ${j.features?.length} treff; ${JSON.stringify(j.features?.[0]?.properties ?? null).slice(0, 1500)}`);
+    }
+  } catch (e) {
+    info.push(`kart3 ${svc}: ${e.message}`);
+  }
+}
+
 // Åpne selve siden i en nettleser
 const browser = await chromium.launch();
 try {
@@ -71,6 +95,7 @@ const rapport = [
   '',
   ...ok.map(n => `- ✅ ${n}`),
   ...feil.map(n => `- ❌ ${n}`),
+  ...info.map(n => `- ℹ️ ${n}`),
 ].join('\n');
 console.log(rapport);
 if (process.env.GITHUB_STEP_SUMMARY) {
