@@ -60,7 +60,7 @@ for (const svc of ['naturtyper_land', 'vern']) {
     };
     const [meta, cors] = await hent(`${base}?f=json`);
     info.push(`kart3 ${svc}: CORS ${cors}; formater ${meta.supportedQueryFormats}; lag ${meta.layers.map(l => `${l.id}=${l.name}(${l.type})`).join(', ')}`);
-    for (const l of meta.layers.filter(l => !/Group/.test(l.type || ''))) {
+    for (const l of meta.layers.filter(l => !/Group/.test(l.type || '')).slice(0, 1)) {
       const [j] = await hent(`${base}/${l.id}/query?f=geojson&outFields=*&returnGeometry=false&inSR=4326&geometryType=esriGeometryEnvelope&spatialRel=esriSpatialRelIntersects&resultRecordCount=2&geometry=${ENV}`);
       info.push(`kart3 ${svc}/${l.id}: ${j.features?.length} treff; ${JSON.stringify(j.features?.[0]?.properties ?? null).slice(0, 1500)}`);
     }

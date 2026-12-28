@@ -648,17 +648,43 @@ async function gbifRichness(wkt,fra){
 }
 const esriGeom=f=>{const g=turf.rewind(turf.simplify(f,{tolerance:0.00003}),{reverse:true}).geometry;const rings=g.type==='Polygon'?g.coordinates:g.coordinates.flat();return JSON.stringify({rings,spatialReference:{wkid:4326}})};
 const NAT_LAYERS=[[2,'Svært høy',4],[3,'Høy',3],[4,'Moderat',2],[5,'Lav',1],[6,'Svært lav',1],[7,'Ikke kvalitetsvurdert',2]];
+/* Reserve: Miljødirektoratet flytter kartene til kart3 (naturtyper er varslet fra 04.01.2027). Svarer ikke den gamle adressen, prøves den nye.
+   Der heter feltene f.eks. offisielt_navn i stedet for offisieltNavn, så feltnavnene oversettes til dem resten av siden bruker. */
+const KART3='https://kart3.miljodirektoratet.no/arcgis/rest/services/';
+const NAT_FELT=['Naturtype','Naturtypekode','Faktaark','Områdenavn','Kartleggingsår','UK_Truet','UK_NærTruet','UK_SentralØkosystemFunksjon','Hovedøkosystem','NiNID'];
+const VERN_FELT=['offisieltNavn','navn','verneform','verneformAggregert','faktaark','verneforskrift'];
+const NAT_NAVN={2:/sv[a-z]*rt_hoe?y_kvalitet/,3:/(?<!sv[a-z]*rt_)hoe?y_kvalitet/,4:/moderat_kvalitet/,5:/(?<!sv[a-z]*rt_)lav_kvalitet/,6:/sv[a-z]*rt_lav_kvalitet/,7:/ikke_kvalitetsvurdert/};
+const feltKey=k=>k.toLowerCase().replace(/_/g,'').replace(/æ/g,'ae').replace(/ø/g,'oe').replace(/å/g,'aa');
+const oversett=(p,felt)=>{const m={};Object.entries(p||{}).forEach(([k,v])=>m[feltKey(k)]=v);const ut={};felt.forEach(k=>{if(m[feltKey(k)]!==undefined)ut[k]=m[feltKey(k)]});return ut;};
+const esriSjekk=j=>{if(j.error)throw new Error(j.error.message||'feil fra tjenesten');return j;};
+const kart3Lag=async tj=>esriSjekk(await getJSON(KART3+tj+'/MapServer?f=json')).layers||[];
+const kart3Hent=async(tj,id,g,felt)=>(esriSjekk(await getJSON(KART3+tj+'/MapServer/'+id+'/query?f=geojson&outFields=*&returnGeometry=true&outSR=4326&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&geometry='+g)).features||[]).map(x=>({...x,properties:oversett(x.properties,felt)}));
+async function naturtyperNy(g){
+  const lag=await kart3Lag('naturtyper_land');
+  const valg=NAT_LAYERS.map(([id,kv,v])=>({l:lag.find(x=>NAT_NAVN[id].test(x.name)),kv,v}));
+  if(valg.some(x=>!x.l))throw new Error('kjenner ikke igjen kartlagene på den nye adressen');
+  const ut=(await Promise.all(valg.map(({l,kv,v})=>kart3Hent('naturtyper_land',l.id,g,NAT_FELT).then(a=>a.map(x=>({...x,kv,v})))))).flat();
+  if(ut.some(x=>!x.properties.Naturtype))throw new Error('kjenner ikke igjen feltene på den nye adressen');
+  ut.feil=0;return ut;
+}
+async function vernNy(g){
+  const l=(await kart3Lag('vern')).find(x=>x.name==='naturvern_omraade');if(!l)throw new Error('fant ikke laget naturvern_omraade');
+  return kart3Hent('vern',l.id,g,VERN_FELT);
+}
 async function naturtyper(f){
   const g=encodeURIComponent(esriGeom(f));
   let feil=0;
   const res=await Promise.all(NAT_LAYERS.map(([id,kv,v])=>getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/naturtyper_nin/MapServer/'+id+'/query?f=geojson&outFields=Naturtype,Naturtypekode,Faktaark,Områdenavn,Kartleggingsår,UK_Truet,UK_NærTruet,UK_SentralØkosystemFunksjon,Hovedøkosystem,NiNID&returnGeometry=true&outSR=4326&geometryType=esriGeometryPolygon&inSR=4326&spatialRel=esriSpatialRelIntersects&geometry='+g)
     .then(j=>{if(j.error)throw new Error(j.error.message||'feil fra tjenesten');return(j.features||[]).map(x=>({...x,kv,v}))}).catch(()=>{feil++;return[]})));
   /* Skill «ingen naturtyper funnet» fra «tjenesten svarte ikke», så et tomt svar ikke leses som at området er uten registrert natur */
-  if(feil===NAT_LAYERS.length)throw new Error('tjenesten svarte ikke');
+  if(feil===NAT_LAYERS.length){try{return await naturtyperNy(g)}catch(e){throw new Error('tjenesten svarte ikke')}}
   const ut=res.flat();ut.feil=feil;
   return ut;
 }
 async function vern(f){
+  try{return await vernGammel(f)}catch(e){try{return await vernNy(encodeURIComponent(esriGeom(f)))}catch(e2){throw e}}
+}
+async function vernGammel(f){
   const meta=await getJSON('https://kart.miljodirektoratet.no/arcgis/rest/services/vern/MapServer?f=json');
   if(meta.error)throw new Error(meta.error.message||'feil fra tjenesten');
   const l=(meta.layers||[]).find(x=>x.name==='naturvern_omrade');if(!l)throw new Error('fant ikke laget naturvern_omrade');
