@@ -643,8 +643,14 @@ async function artskart(wkt,statuses,fra){
   return{obs,feil,pages,total:first.TotalCount||obs.length,capped:(first.TotalPages||1)>15};
 }
 async function gbifRichness(wkt,fra){
-  const u='https://api.gbif.org/v1/occurrence/search?country=NO&hasCoordinate=true&limit=0&facet=speciesKey&facetLimit=5000&year='+fra+',2100&geometry='+encodeURIComponent(wkt);
-  const j=await getJSON(u);return{occ:j.count,species:(j.facets?.[0]?.counts||[]).length};
+  /* GBIF gir høyst 1000 arter per svar, så lista hentes side for side */
+  const u='https://api.gbif.org/v1/occurrence/search?country=NO&hasCoordinate=true&limit=0&facet=speciesKey&facetLimit=1000&year='+fra+',2100&geometry='+encodeURIComponent(wkt)+'&facetOffset=';
+  let occ=0,species=0;
+  for(let side=0;side<20;side++){
+    const j=await getJSON(u+side*1000), n=(j.facets?.[0]?.counts||[]).length;
+    occ=j.count;species+=n;if(n<1000)break;
+  }
+  return{occ,species};
 }
 const esriGeom=f=>{const g=turf.rewind(turf.simplify(f,{tolerance:0.00003}),{reverse:true}).geometry;const rings=g.type==='Polygon'?g.coordinates:g.coordinates.flat();return JSON.stringify({rings,spatialReference:{wkid:4326}})};
 const NAT_LAYERS=[[2,'Svært høy',4],[3,'Høy',3],[4,'Moderat',2],[5,'Lav',1],[6,'Svært lav',1],[7,'Ikke kvalitetsvurdert',2]];
@@ -727,14 +733,95 @@ async function regplaner(area,study){
   return{features:[...sett.values()],stikkprove:g.step>150,delvis:feil>0};
 }
 
+/* ---------- Forskning og rapporter ----------
+   Artsfunn fra norske forskningsprosjekter i GBIF finnes stort sett også i Artskart (kontrollert 02.01.2027), så de telles ikke på nytt.
+   Det som mangler i kartene, er rapportene. data/rapporter.json er et register over naturrapporter fra Nasjonalt vitenarkiv
+   (lages med verktoy/lag-rapportregister.py), og her kobles de til området gjennom stedsnavn. */
+const SIDEN='https://hermankvernflaten.github.io/byggbevraing/';
+const FYLKE_GML={Akershus:['viken'],'Østfold':['viken'],Buskerud:['viken'],Innlandet:['hedmark','oppland'],Vestland:['hordaland','sogn','fjordane'],Agder:['aust-agder','vest-agder'],'Trøndelag':['nord-trøndelag','sør-trøndelag'],'Møre og Romsdal':['møre','romsdal'],Troms:['troms'],Finnmark:['finnmark']};
+/* Kartverkets navnetyper som er store nok til å bli brukt i en rapport. Gårder, veier og små hus er utelatt fordi navnene går igjen over hele landet. */
+const STED_JA=/^(by|bydel|tettsted|tettbebyggelse|tettsteddel|bygdelag|grend|boligfelt|stasjon|hotell|kirke|skole|fjell|fjellområde|fjellkant|topp|hei|vidde|ås|dal|dalføre|botn|skar|li|skog|skogområde|utmark|myr|våtmarksområde|slette|øy|øygruppe|holme|holmegruppe|halvøy|nes|eid|strand|vann|gruppe av vann|del av vann|tjern|gruppe av tjern|innsjø|lon|elv|bekk|foss|elvesving|delta|vik|fjord|bukt|sund|våg|poll|bre|naturreservat|nasjonalpark|landskapsområde|verneområde)/i;
+const ordI=(t,o)=>{const i=t.indexOf(o);if(i<0)return false;const b=/[\p{L}\p{N}]/u;for(let k=i;k>=0;k=t.indexOf(o,k+1)){const e=k+o.length;if((k===0||!b.test(t[k-1]))&&(e>=t.length||!b.test(t[e])||(t[e]==='s'&&(e+1>=t.length||!b.test(t[e+1])))))return true;}return false;};
+/* «Finse stasjon» og «Maridalen kirke» forteller hva stedet heter selv om stedet ikke står for seg */
+const stedsnavn=n=>n.replace(/ (stasjon|holdeplass|hotell|fjellstue|kirke|kyrkje|kapell|skole|skule)$/i,'');
+function koblRapporter(reg,steder,kommuner,fylker,alleKommuner=[]){
+  const fylkeOrd=fylker.flatMap(f=>[f.toLowerCase(),...(FYLKE_GML[f]||[])]);
+  const komm=kommuner.map(k=>k.toLowerCase()), andre=alleKommuner.filter(k=>k.length>=5&&!komm.includes(k));
+  const navn=[...new Set(steder.map(s=>stedsnavn(s).toLowerCase()))].filter(n=>n.length>=4&&!komm.includes(n)&&!alleKommuner.includes(n));
+  const ut=[];
+  for(const [id,tittel,aar,utgiver,st] of reg){
+    const t=tittel.toLowerCase(), alt=t+' | '+st;
+    /* Korte kommunenavn (Nes, Ås, Hol, Os) er også vanlige ord, så de må stå sammen med «kommune» */
+    const k=komm.find(n=>n.length>=5||n==='oslo'?ordI(alt,n):t.includes(n+' kommune'));
+    const fy=fylkeOrd.some(n=>ordI(alt,n));
+    const iT=navn.filter(n=>ordI(t,n)), iS=navn.filter(n=>!iT.includes(n)&&!n.includes(' ')&&ordI(st,n));
+    const treff=[...iT,...iS];
+    /* Stedsnavnet må støttes av kommune, fylke eller et stedsnavn til fra samme område; ellers kan det være et annet sted med samme navn.
+       Fylket er ikke nok hvis rapporten bare nevner andre kommuner. */
+    if(!treff.length&&!k)continue;
+    const sikker=treff.length&&(k||treff.length>1||(fy&&!andre.some(n=>ordI(alt,n))));
+    ut.push({id,tittel,aar,utgiver,treff,iTittel:iT.length>0,kTittel:!!k&&(ordI(t,k)),nivaa:sikker?(iT.length?1:2):treff.length&&iT.length?3:k?4:0});
+  }
+  const sett=new Set(), ny=r=>{const n=r.aar+r.tittel.toLowerCase().replace(/[^\p{L}\p{N}]/gu,'');return !sett.has(n)&&!!sett.add(n)};/* noen rapporter er registrert to ganger */
+  return ut.filter(r=>r.nivaa&&ny(r)).sort((a,b)=>a.nivaa-b.nivaa||b.kTittel-a.kTittel||b.treff.length-a.treff.length||b.aar-a.aar);
+}
+let REGISTER=null;
+async function rapportregister(){
+  if(REGISTER)return REGISTER;
+  /* Åpnes siden som fil på egen maskin, hentes registeret fra den publiserte siden */
+  return REGISTER=await getJSON((location.protocol==='file:'?SIDEN:'')+'data/rapporter.json');
+}
+async function rapporter(study){
+  const [x,y]=turf.centroid(study).geometry.coordinates, bb=turf.bbox(study);
+  const r=Math.round(Math.min(5000,Math.max(1500,turf.distance([bb[0],bb[1]],[bb[2],bb[3]],{units:'meters'})/2+500)));
+  const hjorner=[[x,y],[bb[0],bb[1]],[bb[2],bb[1]],[bb[2],bb[3]],[bb[0],bb[3]]];
+  const punkt=r=>'nord='+r[1].toFixed(5)+'&ost='+r[0].toFixed(5)+'&koordsys=4326';
+  const [reg,sn,...ko]=await Promise.all([rapportregister(),getJSON('https://ws.geonorge.no/stedsnavn/v1/punkt?'+punkt([x,y])+'&radius='+r+'&utkoordsys=4326&treffPerSide=500',20000),
+    ...hjorner.map(h=>getJSON('https://ws.geonorge.no/kommuneinfo/v1/punkt?'+punkt(h),20000).catch(()=>null))]);/* et hjørne kan ligge i sjøen */
+  const k=ko.filter(Boolean), kommuner=[...new Set(k.map(a=>a.kommunenavn).filter(Boolean))], fylker=[...new Set(k.map(a=>a.fylkesnavn).filter(Boolean))];
+  const steder=(sn.navn||[]).filter(n=>STED_JA.test(n.navneobjekttype||'')).flatMap(n=>(n.stedsnavn||[]).map(s=>s['skrivemåte'])).filter(Boolean);
+  return{liste:koblRapporter(reg.rapporter||[],steder,kommuner,fylker,reg.kommuner||[]),kommuner,laget:reg.laget,antall:(reg.rapporter||[]).length,radius:r};
+}
+const SAMLING=/herbari|entomology, |fuglevennen|, observations, |collection|fungarium|dna bank|museum|artsobservasjon|species observation service|ebird|inaturalist|observation\.org|sequences|specimens stored/i;
+async function feltprosjekter(wkt,fra){
+  const j=await getJSON('https://api.gbif.org/v1/occurrence/search?country=NO&publishingCountry=NO&hasCoordinate=true&limit=0&facet=datasetKey&facetLimit=60&year='+fra+',2100&geometry='+encodeURIComponent(wkt));
+  const c=j.facets?.[0]?.counts||[];let feil=0;
+  const m=await iKo(c.map(d=>()=>getJSON('https://api.gbif.org/v1/dataset/'+encodeURIComponent(d.name),20000).then(x=>({id:d.name,n:d.count,navn:x.title||'',felt:x.type==='SAMPLING_EVENT'})).catch(()=>{feil++;return null})),6);
+  if(c.length&&feil===c.length)throw new Error('fikk ikke navn på datasettene');
+  const ut=m.filter(x=>x&&x.navn&&(x.felt?!/ebird/i.test(x.navn):!SAMLING.test(x.navn))).sort((a,b)=>b.felt-a.felt||b.n-a.n);ut.feil=feil;return ut;
+}
+const nvaUrl=id=>'https://nva.sikt.no/registration/'+encodeURIComponent(id);
+function tabForskning(rapport){
+  const F=DATA.forskning, R=F.rapporter, P=F.prosjekter;
+  const H=(t)=>rapport?'<h4>'+t+'</h4>':'<h3 class="h3">'+t+'</h3>';
+  const rad=r=>'<tr><td><a target="_blank" href="'+esc(nvaUrl(r.id))+'">'+esc(r.tittel)+'</a><br><small>'+esc([r.utgiver,r.aar||''].filter(Boolean).join(', '))+(r.treff.length?' · nevner '+esc(r.treff.slice(0,4).map(s=>s.charAt(0).toUpperCase()+s.slice(1)).join(', ')):'')+'</small></td></tr>';
+  const tab=(a,maks)=>'<table class="tab">'+a.slice(0,maks).map(rad).join('')+'</table>'+(a.length>maks?'<p class="hint">og '+(a.length-maks)+' til.</p>':'');
+  let h='<p class="hint">Rapporter kan inneholde feltarbeid og funn som aldri ble lagt inn i Artskart eller Naturbase. Les de mest aktuelle før du konkluderer. De er <b>ikke</b> med i beregningen av konsekvens.</p>';
+  h+=H('Naturrapporter som nevner stedet');
+  if(!R)h+='<p class="warn">Rapportene kunne ikke hentes nå. Det betyr ikke at det ikke finnes noen.</p>';
+  else{
+    const naer=R.liste.filter(r=>r.nivaa<=2), kan=R.liste.filter(r=>r.nivaa===3), ko=R.liste.filter(r=>r.nivaa===4), kn=esc(R.kommuner.join(' og ')||'kommunen');
+    h+=naer.length?tab(naer,rapport?15:40):'<p class="empty">Ingen av de '+fmt(R.antall)+' rapportene i registeret nevner stedsnavn fra dette området. Det kan likevel finnes rapporter hos kommunen eller konsulentfirmaer.</p>';
+    if(kan.length&&!rapport)h+='<details><summary>Mer usikre treff, kan gjelde et annet sted med samme navn ('+kan.length+')</summary>'+tab(kan,20)+'</details>';
+    if(ko.length)h+=rapport?'<p class="hint">I tillegg nevner '+ko.length+' rapporter '+kn+' uten å nevne stedsnavn fra området.</p>':'<details'+(naer.length?'':' open')+'><summary>Andre rapporter som nevner '+kn+' ('+ko.length+')</summary>'+tab(ko,40)+'</details>';
+    h+='<p class="hint">Søkt i titler, stikkord og sammendrag i '+fmt(R.antall)+' naturrapporter fra Nasjonalt vitenarkiv (blant annet NINA, NIBIO og universitetene), med stedsnavn innen '+fmt1(R.radius/1000)+' km. Registeret ble sist oppdatert '+esc(String(R.laget||'').split('-').reverse().join('.'))+'. Treffene er funnet automatisk, så sjekk at rapporten gjelder riktig sted.</p>';
+  }
+  h+=H('Prosjekter med registrerte funn i området');
+  if(!P)h+='<p class="warn">Listen over prosjekter kunne ikke hentes fra GBIF nå.</p>';
+  else if(!P.length)h+='<p class="empty">Ingen norske prosjektdatasett i GBIF har funn her siden '+DATA.fra+'.</p>';
+  else h+='<table class="tab"><tr><th>Datasett</th><th>Funn her</th></tr>'+P.slice(0,rapport?12:30).map(p=>'<tr><td><a target="_blank" href="https://www.gbif.org/dataset/'+esc(encodeURIComponent(p.id))+'">'+esc(p.navn)+'</a>'+(p.felt?'<br><small>planlagt feltarbeid eller overvåking</small>':'')+'</td><td>'+fmt(p.n)+'</td></tr>').join('')+'</table><p class="hint">Rødlistearter fra slike datasett ligger stort sett også i Artskart, så funnene er ikke lagt til en gang til.'+(P.feil?' Noen datasett mangler fordi GBIF ikke svarte.':'')+'</p>';
+  return h;
+}
+const naerRapporter=()=>(DATA.forskning?.rapporter?.liste||[]).filter(r=>r.nivaa<=2).length;
+
 $('#hent').addEventListener('click',run);
 async function run(){
   if(!AREA)return;
   drawBuffer();
   const fra=+$('#fraAar').value||1990, wkt=toWKT(STUDY);
-  $('#hent').disabled=true;$('#results').innerHTML='<div class="card"><div class="loader"></div><p class="hint">Henter funn fra Artskart, naturtyper og verneområder fra Miljødirektoratet, artsrikdom fra GBIF og reguleringsplaner fra kommunene …</p></div>';
+  $('#hent').disabled=true;$('#results').innerHTML='<div class="card"><div class="loader"></div><p class="hint">Henter funn fra Artskart, naturtyper og verneområder fra Miljødirektoratet, artsrikdom fra GBIF, reguleringsplaner fra kommunene og forskningsrapporter …</p></div>';
   status('');
-  const [rl,fa,gb,nt,vo,rp]=await Promise.allSettled([artskart(wkt,['CR','EN','VU','NT','DD'],fra),artskart(wkt,['SE','HI','PH'],fra),gbifRichness(wkt,fra),naturtyper(STUDY),vern(STUDY),regplaner(AREA,STUDY)]);
+  const [rl,fa,gb,nt,vo,rp,ra,fp]=await Promise.allSettled([artskart(wkt,['CR','EN','VU','NT','DD'],fra),artskart(wkt,['SE','HI','PH'],fra),gbifRichness(wkt,fra),naturtyper(STUDY),vern(STUDY),regplaner(AREA,STUDY),rapporter(STUDY),feltprosjekter(wkt,fra)]);
   $('#hent').disabled=false;
   const errs=[];
   if(rl.status==='rejected')errs.push('Artskart (rødlistearter): '+rl.reason.message);
@@ -746,8 +833,11 @@ async function run(){
   else if(nt.value.feil)errs.push('Naturtyper: '+nt.value.feil+' av '+NAT_LAYERS.length+' kvalitetslag svarte ikke, så noen naturtyper kan mangle');
   if(vo.status==='rejected')errs.push('Verneområder: '+vo.reason.message);
   if(rp.status==='rejected')errs.push('Reguleringsplaner: '+rp.reason.message);
+  if(ra.status==='rejected')errs.push('Forskningsrapporter: '+ra.reason.message);
+  if(fp.status==='rejected')errs.push('Feltprosjekter (GBIF): '+fp.reason.message);
   DATA=analyse(rl.value,fa.value,gb.value,nt.value||[],vo.value||[],errs,fra);
   DATA.plan=planAnalyse(rp.value);
+  DATA.forskning={rapporter:ra.value||null,prosjekter:fp.value||null};
   /* Kilder som konklusjonen bygger på, men som helt eller delvis ikke svarte */
   DATA.mangler=[[rl,'rødlistearter'],[nt,'naturtyper'],[vo,'verneområder']].filter(([x])=>x.status==='rejected'||x.value.feil).map(x=>x[1]);
   DATA.ikkeHentet={arter:rl.status==='rejected',fremmed:fa.status==='rejected',natur:nt.status==='rejected',vern:vo.status==='rejected'};
@@ -875,7 +965,7 @@ function summary(){
   }
   const tot=ks.length||1;
   const seg=[-4,-3,-2,-1,0].map(k=>'<i style="width:'+(c(k)/tot*100)+'%;background:'+KC[k]+'" title="'+esc(KL[k])+': '+c(k)+'"></i>').join('');
-  const kunnskap=DATA.gb&&DATA.gb.occ<50?'<p class="warn">Svakt kunnskapsgrunnlag: bare '+fmt(DATA.gb.occ)+' registrerte funn av alle arter i GBIF for området. Konklusjonen er usikker, og feltkartlegging anbefales.</p>':'';
+  const kunnskap=DATA.gb&&DATA.gb.occ<50?'<p class="warn">Svakt kunnskapsgrunnlag: bare '+fmt(DATA.gb.occ)+' registrerte funn av alle arter i GBIF for området. Konklusjonen er usikker, og feltkartlegging anbefales.'+(naerRapporter()?' '+naerRapporter()+' forskningsrapport(er) nevner stedet; se fanen Forskning og rapporter.':'')+'</p>':'';
   return'<section class="card verdict" style="border-left-color:'+col+'"><h2>'+esc(v)+'</h2><p style="margin:0">'+esc(txt)+'</p>'
    +'<div class="bar">'+seg+'</div><div class="legend">'+[-4,-3,-2,-1,0].map(k=>'<span><span class="dot" style="background:'+KC[k]+'"></span>'+(k<0?(-k)+' minus':'0')+': '+c(k)+(c0(k)!==c(k)?' (før tiltak '+c0(k)+')':'')+'</span>').join('')+'</div>'
    +'<div class="stats"><div class="stat"><b>'+fmt(DATA.daa)+'</b><span>daa nedbygd</span></div><div class="stat"><b>'+antall('arter')+'</b><span>rødlistearter</span></div><div class="stat"><b>'+antall('fremmed')+'</b><span>fremmedarter</span></div><div class="stat"><b>'+antall('natur')+'</b><span>naturtyper</span></div><div class="stat"><b>'+(DATA.gb?fmt(DATA.gb.species):'–')+'</b><span>arter totalt (GBIF)</span></div><div class="stat"><b>'+(DATA.plan?DATA.plan.planer.filter(p=>p.ov>0).length:'–')+'</b><span>reguleringsplaner</span></div></div>'
@@ -945,8 +1035,8 @@ function tabFremmed(){
 }
 function tabMetode(){
   return'<ol class="hier"><li><b>1. Unngå</b>Velg lokalisering og avgrensning som holder viktige forekomster utenfor. Dette er det mest effektive tiltaket og skal vurderes først.</li><li><b>2. Avbøte</b>Begrens skaden der den ikke kan unngås: anleggstid, anleggsbelte, lys, passasjer, sedimentkontroll.</li><li><b>3. Restaurere</b>Istandsett påvirkede arealer etter anleggsfasen med stedegne masser og vegetasjon.</li><li><b>4. Kompensere</b>Erstatt gjenværende tap med sikring eller restaurering av tilsvarende natur andre steder. Endrer ikke konsekvensgraden i M-1941, men inngår i samlet vurdering.</li></ol>'
-   +'<h3 style="font-size:15px">Slik regnes det ut</h3><ul class="hint"><li><b>Verdi</b> fra Norsk rødliste 2021: CR og EN = svært stor, VU = stor, NT og DD = middels. Naturtyper: lokalitetskvalitet etter Miljødirektoratets instruks.</li><li><b>Fugl</b>: funn uten hekkeindikasjon (atferd eller merknad om reir, egg, unger, territorium) regnes som næringssøk eller overflyging og gir lavere påvirkning.</li><li><b>Påvirkning</b> (forslag): funn innenfor = ødelagt (stedbundne arter) eller sterkt forringet (mobile arter); inntil 50 m = forringet; ellers i influenssonen = noe forringet. Vindkraft og kraftlinjer gir ett trinn ekstra for fugl og flaggermus. Funn med usikker posisjon som kan ligge innenfor regnes minst som forringet.</li><li><b>Tiltak</b> (fanen Tiltaksplan og under hver art): bygges fra artsgruppe, rødlistekategori, om funnene ligger innenfor eller nær området, hekkeindikasjon, alder og nøyaktighet på funnene, naturtype, verneområder og valgt type utbygging. Hensynssoner: fugl med hekkeindikasjon 50 m (rovfugl og ugler 300 m), flaggermus 50 m, pattedyr 100 m, amfibier 150 m, krypdyr 30 m, fisk 20 m, insekter 20 m, karplanter 10 m, lav 50 m, sopp og moser 30 m, pluss funnets usikkerhet (inntil 50 m). Veiledende verdier.</li><li><b>Konsekvens</b> = verdi × påvirkning i en forenklet versjon av konsekvensvifta i M-1941. Unngå setter påvirkningen til høyst «noe forringet», avbøte og restaurere senker den ett trinn hver.</li><li><b>Reguleringsplaner</b>: planområder, arealformål og hensynssoner hentes fra den nasjonale kopien av kommunenes reguleringsplaner. Areal regulert til grønnstruktur, LNFR eller friområde og hensynssoner for natur, landskap og friluftsliv trekkes fram, men endrer ikke konsekvensgraden.</li><li><b>Samlet</b>: verneområde eller 4 minus etter tiltak gir «ikke bærekraftig»; 3 minus gir «tvilsom».</li></ul>'
-   +'<h3 style="font-size:15px">Forbehold</h3><p class="hint">Dette er en automatisk screening og et førsteutkast, ikke en konsekvensutredning. Manglende funn betyr ikke at arter mangler. Følsomme arter (f.eks. rovfugl) er ofte skjult eller grovt oppgitt i Artskart. Vurderingen erstatter ikke faglig skjønn, feltarbeid eller kravene i naturmangfoldloven §§ 8–12 og KU-forskriften. Kilder: Artskart (Artsdatabanken), Norsk rødliste for arter 2021, Fremmedartslista 2023, Naturbase (Miljødirektoratet), GBIF, nasjonal kopi av kommunenes reguleringsplaner (DiBK).</p>';
+   +'<h3 style="font-size:15px">Slik regnes det ut</h3><ul class="hint"><li><b>Verdi</b> fra Norsk rødliste 2021: CR og EN = svært stor, VU = stor, NT og DD = middels. Naturtyper: lokalitetskvalitet etter Miljødirektoratets instruks.</li><li><b>Fugl</b>: funn uten hekkeindikasjon (atferd eller merknad om reir, egg, unger, territorium) regnes som næringssøk eller overflyging og gir lavere påvirkning.</li><li><b>Påvirkning</b> (forslag): funn innenfor = ødelagt (stedbundne arter) eller sterkt forringet (mobile arter); inntil 50 m = forringet; ellers i influenssonen = noe forringet. Vindkraft og kraftlinjer gir ett trinn ekstra for fugl og flaggermus. Funn med usikker posisjon som kan ligge innenfor regnes minst som forringet.</li><li><b>Tiltak</b> (fanen Tiltaksplan og under hver art): bygges fra artsgruppe, rødlistekategori, om funnene ligger innenfor eller nær området, hekkeindikasjon, alder og nøyaktighet på funnene, naturtype, verneområder og valgt type utbygging. Hensynssoner: fugl med hekkeindikasjon 50 m (rovfugl og ugler 300 m), flaggermus 50 m, pattedyr 100 m, amfibier 150 m, krypdyr 30 m, fisk 20 m, insekter 20 m, karplanter 10 m, lav 50 m, sopp og moser 30 m, pluss funnets usikkerhet (inntil 50 m). Veiledende verdier.</li><li><b>Konsekvens</b> = verdi × påvirkning i en forenklet versjon av konsekvensvifta i M-1941. Unngå setter påvirkningen til høyst «noe forringet», avbøte og restaurere senker den ett trinn hver.</li><li><b>Reguleringsplaner</b>: planområder, arealformål og hensynssoner hentes fra den nasjonale kopien av kommunenes reguleringsplaner. Areal regulert til grønnstruktur, LNFR eller friområde og hensynssoner for natur, landskap og friluftsliv trekkes fram, men endrer ikke konsekvensgraden.</li><li><b>Forskning og rapporter</b>: naturrapporter fra Nasjonalt vitenarkiv kobles til området gjennom stedsnavn og kommune. De vises som lesetips og endrer ikke konsekvensgraden.</li><li><b>Samlet</b>: verneområde eller 4 minus etter tiltak gir «ikke bærekraftig»; 3 minus gir «tvilsom».</li></ul>'
+   +'<h3 style="font-size:15px">Forbehold</h3><p class="hint">Dette er en automatisk screening og et førsteutkast, ikke en konsekvensutredning. Manglende funn betyr ikke at arter mangler. Følsomme arter (f.eks. rovfugl) er ofte skjult eller grovt oppgitt i Artskart. Vurderingen erstatter ikke faglig skjønn, feltarbeid eller kravene i naturmangfoldloven §§ 8–12 og KU-forskriften. Kilder: Artskart (Artsdatabanken), Norsk rødliste for arter 2021, Fremmedartslista 2023, Naturbase (Miljødirektoratet), GBIF, nasjonal kopi av kommunenes reguleringsplaner (DiBK), Nasjonalt vitenarkiv (Sikt).</p>';
 }
 /* ---------- Rapport ---------- */
 function ringsOf(f){const g=f.geometry||f;if(!g)return[];if(g.type==='Polygon')return g.coordinates;if(g.type==='MultiPolygon')return g.coordinates.flat();if(g.type==='FeatureCollection')return g.features.flatMap(ringsOf);return[];}
@@ -995,6 +1085,7 @@ function hovedpunkter(){
   }
   if(DATA.mangler.length)p.push('Opplysninger om '+DATA.mangler.join(' og ')+' ble ikke hentet fullstendig. Hent data på nytt før rapporten brukes.');
   if(DATA.gb&&DATA.gb.occ<50)p.push('Kunnskapsgrunnlaget er svakt (få registrerte funn). Feltkartlegging anbefales før vedtak.');
+  if(naerRapporter())p.push(naerRapporter()+' naturrapport(er) nevner steder i området og kan ha funn som mangler i databasene. Se kapittelet om forskning og rapporter.');
   if(!p.length)p.push('Ingen tydelige konflikter i databasene. Det betyr ikke at området er uten verdier.');
   return p;
 }
@@ -1018,7 +1109,7 @@ function rapportHtml(){
   return'<!doctype html><html lang="no"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Naturrapport – '+esc(prosjekt)+'</title><link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;600;700&display=swap" rel="stylesheet"><style>'+RCSS+'</style></head><body>'
    +'<div class="tools"><button class="pri" onclick="print()">Skriv ut / lagre som PDF</button><button onclick="close()">Lukk</button></div>'
    +'<h1>Natur- og artsrapport</h1><div class="sub" style="font-size:17px">'+esc(prosjekt)+'</div>'
-   +'<table class="meta-t" style="margin-top:10px;font-size:13px"><tr><td>Type utbygging</td><td><b>'+esc(APP[DATA.type]?.t||DATA.type)+'</b></td></tr><tr><td>Tiltaksområde</td><td>'+fmt(DATA.daa)+' daa</td></tr><tr><td>Influenssone</td><td>'+DATA.buf+' m rundt området</td></tr><tr><td>Funn fra</td><td>'+DATA.fra+'</td></tr><tr><td>Dato</td><td>'+esc(dato)+'</td></tr><tr><td>Datakilder</td><td>Artskart (Artsdatabanken), Naturbase (Miljødirektoratet), GBIF, reguleringsplaner (kommunene via DiBK)</td></tr></table>'
+   +'<table class="meta-t" style="margin-top:10px;font-size:13px"><tr><td>Type utbygging</td><td><b>'+esc(APP[DATA.type]?.t||DATA.type)+'</b></td></tr><tr><td>Tiltaksområde</td><td>'+fmt(DATA.daa)+' daa</td></tr><tr><td>Influenssone</td><td>'+DATA.buf+' m rundt området</td></tr><tr><td>Funn fra</td><td>'+DATA.fra+'</td></tr><tr><td>Dato</td><td>'+esc(dato)+'</td></tr><tr><td>Datakilder</td><td>Artskart (Artsdatabanken), Naturbase (Miljødirektoratet), GBIF, reguleringsplaner (kommunene via DiBK), Nasjonalt vitenarkiv</td></tr></table>'
    +'<p class="hint">Automatisk generert screening etter metoden i Miljødirektoratets veileder M-1941. Rapporten er et førsteutkast og må kvalitetssikres av fagkyndig.</p>'
    +'<h2>1. Sammendrag</h2><div class="verdict" style="border-color:'+vc+'"><b>'+esc(vh)+'</b>'+esc(vt)+'</div>'+bar+leg
    +'<h4>Hovedpunkter</h4><ul class="plan">'+hovedpunkter().map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>'
@@ -1030,8 +1121,9 @@ function rapportHtml(){
    +(DATA.fremmed.length?'<h4>Fremmedarter</h4><table class="tab"><tr><th>Art</th><th>Risiko</th><th>Funn</th><th>Håndtering</th></tr>'+DATA.fremmed.slice().sort((a,b)=>b.inne-a.inne||a.minD-b.minD).map(s=>'<tr><td><b>'+esc(s.navn)+'</b><br><i class="sci">'+esc(s.sci)+'</i></td><td>'+badge(s.status)+'</td><td>'+(s.inne?s.inne+' innenfor':fmt(s.minD)+' m unna')+'</td><td>'+esc(fremmedTiltak(s))+'</td></tr>').join('')+'</table>':'')
    +'<h2>5. Naturtyper og verneområder</h2>'+naturTabell()
    +'<h2>6. Reguleringsplaner</h2>'+planTabell(true)
-   +'<h2>7. Tiltak etter tiltakshierarkiet</h2>'+tabPlan().replace('Endrer du type utbygging over, oppdateres planen. ','')
-   +'<h2>8. Metode og forbehold</h2>'+tabMetode()
+   +'<h2>7. Forskning og rapporter</h2>'+tabForskning(true)
+   +'<h2>8. Tiltak etter tiltakshierarkiet</h2>'+tabPlan().replace('Endrer du type utbygging over, oppdateres planen. ','')
+   +'<h2>9. Metode og forbehold</h2>'+tabMetode()
    +'<p class="hint" style="margin-top:30px">Laget med Artskonsekvens · '+esc(location.href.split('#')[0])+'</p>'
    +'</body></html>';
 }
@@ -1042,8 +1134,8 @@ function aapneRapport(){
 }
 function render(){
   if(!DATA)return;
-  const tabs=[['oversikt','Artsoversikt ('+antall('arter')+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+antall('fremmed')+')'],['planer','Reguleringsplaner'+(DATA.plan?' ('+DATA.plan.planer.filter(p=>p.ov>0).length+')':'')],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
-  const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,planer:()=>planTabell(false),tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
+  const tabs=[['oversikt','Artsoversikt ('+antall('arter')+')'],['arter','Vurdering per art'],['natur','Naturtyper og vern ('+(DATA.natur.length+DATA.vern.length)+')'],['fremmed','Fremmedarter ('+antall('fremmed')+')'],['planer','Reguleringsplaner'+(DATA.plan?' ('+DATA.plan.planer.filter(p=>p.ov>0).length+')':'')],['forskning','Forskning og rapporter'+(DATA.forskning.rapporter?' ('+naerRapporter()+')':'')],['tilnaerming','Tilnærming'],['plan','Tiltaksplan'],['metode','Metode']];
+  const body={oversikt:()=>artsTabell(false),arter:tabArter,natur:tabNatur,fremmed:tabFremmed,planer:()=>planTabell(false),forskning:()=>tabForskning(false),tilnaerming:tilnaerming,plan:tabPlan,metode:tabMetode}[TAB]();
   $('#results').innerHTML=summary()+'<section class="card"><div class="tabs" role="tablist" aria-label="Resultater">'+tabs.map(([k,l])=>'<button type="button" role="tab" id="fane-'+k+'" aria-controls="fanepanel" aria-selected="'+(k===TAB)+'" tabindex="'+(k===TAB?0:-1)+'" data-tab="'+k+'" class="'+(k===TAB?'on':'')+'">'+l+'</button>').join('')+'</div><div role="tabpanel" id="fanepanel" aria-labelledby="fane-'+TAB+'">'+body+'</div>'
    +'<div class="btns"><button class="pri" id="rapport">Lag rapport</button><button id="csv">Last ned CSV</button><button id="nullstill">Nullstill vurderinger</button></div></section>';
 }
